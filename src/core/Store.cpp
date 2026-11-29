@@ -392,7 +392,7 @@ Id Store::findRemote(Id account,const std::string& key)
 }
 void Store::queueChange(Id message,const std::string& kind,const std::string& value)
 {
-    Statement remote(db_,"SELECT 1 FROM messages m JOIN accounts a ON a.id=m.account_id WHERE m.id=? AND a.provider IN(1,3,4) AND (EXISTS(SELECT 1 FROM remote_messages WHERE message_id=m.id) OR EXISTS(SELECT 1 FROM sent_copies WHERE message_id=m.id AND state NOT IN('complete','local')))");
+    Statement remote(db_,"SELECT 1 FROM messages m JOIN accounts a ON a.id=m.account_id WHERE m.id=? AND a.provider IN(1,3,4,5) AND (EXISTS(SELECT 1 FROM remote_messages WHERE message_id=m.id) OR EXISTS(SELECT 1 FROM sent_copies WHERE message_id=m.id AND state NOT IN('complete','local')))");
     remote.bind(1,message); if (!remote.step()) return;
     // A new ID prevents an in-flight acknowledgement from erasing a newer edit.
     Statement remove(db_,"DELETE FROM pending_changes WHERE message_id=? AND kind=?");
@@ -474,7 +474,7 @@ void Store::saveRemoteFolders(Id account,const std::vector<RemoteFolder>& folder
     // LIST is authoritative for selectable IMAP folders. Preserve raw cached
     // content, but do not leave deleted folders' messages in unified views.
     Statement hide(db_,R"SQL(UPDATE remote_messages SET present=0
-WHERE message_id IN(SELECT m.id FROM messages m JOIN accounts a ON a.id=m.account_id WHERE m.account_id=?1 AND a.provider IN(1,4))
+WHERE message_id IN(SELECT m.id FROM messages m JOIN accounts a ON a.id=m.account_id WHERE m.account_id=?1 AND a.provider IN(1,4,5))
 AND NOT EXISTS(SELECT 1 FROM remote_folders f WHERE f.account_id=?1 AND f.remote_id=remote_messages.folder))SQL");
     hide.bind(1,account); hide.step();
     transaction.commit();
