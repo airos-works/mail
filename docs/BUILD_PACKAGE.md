@@ -10,6 +10,18 @@ post-install script that opens email messages and mailto links in it. air/OS
 x86_64 images leave Haiku's Mail out; on a system that still has it, this
 package's `apps/Mail` and Deskbar entry take its place.
 
+The package also carries **Proton Mail's engine**, `lib/mail/ProtonEngine`:
+the helper `cmd/mail-engine` of the air/OS Proton Mail Bridge fork, a separate
+GPL program that Mail starts for Proton Mail accounts. Build it with
+`bash tools/build-proton-engine.sh` (it needs the adjacent `proton-bridge`
+checkout and its Haiku Go toolchain) and configure Mail with
+`-DMAIL_PROTON_ENGINE=.cache/proton-engine/mail-engine
+-DMAIL_PROTON_SOURCE=../proton-bridge`; `tools/cross-build.sh` takes both as
+environment variables. `tools/package-haiku.sh` refuses to make a package
+without the helper unless `MAIL_WITHOUT_PROTON=1` says that is intended. air/OS
+images build the helper from the `proton-bridge` commit pinned beside Mail's in
+`apps/mail.lock.json`.
+
 ## Build on Haiku
 
 Install the dependencies described in the main README, including modern

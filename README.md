@@ -6,8 +6,8 @@ Gmail, and organizes a persistent local cache. Native Google sign-in and token
 refresh pass disposable fixture tests; a registered Desktop OAuth client and
 live-account validation are still needed.
 
-The application includes multiple Gmail API, IMAP/SMTP, POP3/SMTP,
-and Proton Mail Bridge accounts, a unified inbox, conversations, a rich text
+The application includes multiple Gmail API, IMAP/SMTP, POP3/SMTP
+and Proton Mail accounts, a unified inbox, conversations, a rich text
 composer with emoji and image/file drag and drop, automatic filters, snooze,
 smart folders, and tags. See [acceptance and limits](docs/ACCEPTANCE.md) for the
 requested feature coverage and [implementation status](docs/STATUS.md) for the
@@ -20,6 +20,11 @@ detailed test history and future enhancements.
 - Add/edit/remove IMAP, POP3, and local Proton Mail Bridge account settings.
   Passwords are stored through Haiku's BKeyStore; TLS and STARTTLS connections
   verify server certificates.
+- Proton Mail accounts that sign in inside Mail, with a Proton email address
+  and password (and authenticator code where the account has one). Mail runs
+  Proton Mail Bridge's engine as a helper of its own, so there is no Bridge to
+  install and nothing about servers to enter or keep up to date. See
+  [Proton setup](docs/PROTON_SETUP.md).
 - Google account setup through the system browser, verified email identity,
   key-store tokens, coordinated refresh, reauthorization and explicit revocation.
   See [Google setup](docs/GOOGLE_SETUP.md) to configure the required client JSON.
@@ -154,6 +159,10 @@ Import currently uses the resolved source path
 as its stable identifier; importing the same file again updates its contents
 without undoing local organization. Moving the source file and importing it
 again can create a second copy.
+
+For Proton Mail, choose the **Proton Mail** account type and sign in; see
+[Proton setup](docs/PROTON_SETUP.md). The rest of this paragraph is for other
+accounts, and for a separately installed Proton Mail Bridge.
 
 Open **File → Accounts** to configure both incoming and outgoing servers. Use
 the provider's account or app password. For Proton Mail Bridge, use the username
@@ -361,6 +370,15 @@ reader launch/refresh/close flow. A separate HTTP probe checks that hostile
 markup and CSS make no network requests. The capture is
 `.cache/vm/received-reader.png`. `mail_reader_tests` checks the bounded HTML
 sanitizer, CID matching, snapshot validation and malformed HTML on host and Haiku.
+
+Mail's own Proton engine has tests on both sides. `mail_proton` in host CTest
+runs Mail's engine client against a scripted engine. The Bridge fork's
+`internal/mailengine` tests run the helper itself and, with
+`MAIL_PROTON_CLIENT` set to `mail_proton_tests`, Mail's IMAP, SMTP and store
+code through the real helper and a local Proton API server; with
+`MAIL_PROTON_UI_CLIENT` set to `mail_native_proton` on air/OS they drive
+Mail's windows through a sign-in. [Proton setup](docs/PROTON_SETUP.md) lists
+what each covers. No test uses Proton's service.
 
 To check actual Bridge interoperability, first prepare the adjacent
 `proton-bridge` checkout's vendor tree and Haiku Go toolchain using its build

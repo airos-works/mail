@@ -66,7 +66,8 @@ enum : uint32 {
     kCompose='mnew',kReply='mrpl',kReplyAll='mrpa',kForward='mfwd',kOutbox='mout',kSendDone='msdd',
     kAttachmentSelected='masl',kPreviewAttachment='mapr',kManageRules='mmrl',kManageSmart='mmsf',kManageTags='mmtg',kRemoveTag='mrtg',kFormatted='mfmt',
     kToggleRead='mtrd',kPlainText='mplt',kMarkShownRead='mrdt',kMakeDefault='mdef',
-    kDeleteForever='mdel',kEmptyTrash='memt'
+    kDeleteForever='mdel',kEmptyTrash='memt',
+    kProtonSync='mpsy',kProtonProblem='mppr',kProtonChanged='mpch'
 };
 Timestamp now() { return static_cast<Timestamp>(std::time(nullptr)); }
 void clear(BListView* list) { while (auto* item=list->RemoveItem(int32(0))) delete item; }
@@ -262,9 +263,24 @@ private:
 };
 }
 
-MailWindow::MailWindow(std::shared_ptr<Store> store,GoogleOptions google,std::string database)
-    : BWindow(BRect(70,60,1250,820),"Mail",B_DOCUMENT_WINDOW,B_AUTO_UPDATE_SIZE_LIMITS|B_ASYNCHRONOUS_CONTROLS),fStore(std::move(store)),fGoogle(std::move(google)),fDatabase(std::move(database))
+MailWindow::MailWindow(std::shared_ptr<Store> store,GoogleOptions google,std::string database,std::shared_ptr<ProtonEngine> proton)
+    : BWindow(BRect(70,60,1250,820),"Mail",B_DOCUMENT_WINDOW,B_AUTO_UPDATE_SIZE_LIMITS|B_ASYNCHRONOUS_CONTROLS),fStore(std::move(store)),fGoogle(std::move(google)),fDatabase(std::move(database)),
+      fProton(proton?std::move(proton):MakeProtonEngine(fDatabase))
 {
+    {
+        // The engine starts with the first mail check of a Proton account and
+        // reports from its own thread; the window acts on messages.
+        BMessenger target(this); ProtonListener listener;
+        listener.sync=[target](const ProtonSync& sync) {
+            BMessage message(kProtonSync); message.AddString("user",sync.user.c_str()); message.AddString("state",sync.state.c_str());
+            message.AddFloat("progress",static_cast<float>(sync.progress)); target.SendMessage(&message);
+        };
+        listener.problem=[target](const ProtonProblem& problem) {
+            BMessage message(kProtonProblem); message.AddString("message",problem.message.c_str()); target.SendMessage(&message);
+        };
+        listener.state=[target](const ProtonState&) { target.SendMessage(kProtonChanged); };
+        fProtonListener=fProton->listen(std::move(listener));
+    }
     for (const auto& a : fStore->accounts()) if (a.provider==Provider::Local) { fLocalAccount=a.id; break; }
     if (!fLocalAccount) { Account local; local.name="On this computer"; fLocalAccount=fStore->saveAccount(local); }
     fStore->recoverOutgoing();
@@ -402,9 +418,12 @@ MailWindow::~MailWindow()
     fCancel=true;
     fCancelSync=true;
     fCancelSend=true;
+    fProton->unlisten(fProtonListener);
     if (fImportWorker.joinable()) fImportWorker.join();
     if (fSyncWorker.joinable()) fSyncWorker.join();
     if (fSendWorker.joinable()) fSendWorker.join();
+    // The engine saves its state and leaves with Mail.
+    fProton->close();
     std::vector<BListItem*> items; for (int32 i=0;i<fSidebar->FullListCountItems();++i) items.push_back(fSidebar->FullListItemAt(i));
     fSidebar->MakeEmpty(); for (auto* item:items) delete item;
     clear(fConversations); clear(fAttachments);
@@ -420,6 +439,7 @@ void MailWindow::BuildToolbar(BView* toolbar)
         result->SetFlat(true); result->SetToolTip(tip); fActions[what]=result; return result;
     };
     fCheckMail=button("Check mail",kCheckMail,"check","Receive new mail from all accounts (Command-M).");
+    fCheckMail->SetName("check mail");
     BLayoutBuilder::Group<>(static_cast<BGroupView*>(toolbar)).SetInsets(6,4,10,4)
         .Add(button("New",kCompose,"new","Write a new message (Command-N)."))
         .Add(fCheckMail)
@@ -692,6 +712,11 @@ void MailWindow::CheckMail(bool draftsOnly)
                 if (account.provider==Provider::Gmail) {
                     auto api=ConnectGmail(account,fCancelSync,fGoogle.endpoints);
                     report=draftsOnly?syncGmailDrafts(*store,account,*api,fCancelSync):syncGmailAccount(*store,account,*api,fCancelSync,progress);
+                } else if (account.provider==Provider::Proton) {
+                    // The engine's local servers and password, as they are right now.
+                    progress({"Connecting "+account.name+" to Proton…"});
+                    auto session=protonSession(fProton->waitReady(fCancelSync),account);
+                    report=syncAccount(*store,session.account,session.password,fCancelSync,progress);
                 } else report=syncAccount(*store,account,LoadCredentials(account).incoming,fCancelSync,progress);
                 downloaded+=static_cast<int32>(report.downloaded);
                 for (const auto& error : report.errors) errors+=account.name+": "+error+'\n';
@@ -1031,12 +1056,55 @@ void MailWindow::SendQueued()
         std::string status; bool sent=false;
         try {
             auto report=deliverQueued(*store,[](const Account& a){return LoadCredentials(a).outgoing;},fCancelSend,
-                [&](const Account& a){return ConnectGmail(a,fCancelSend,fGoogle.endpoints);});
+                [&](const Account& a){return ConnectGmail(a,fCancelSend,fGoogle.endpoints);},
+                [&](const Account& a){return protonSession(fProton->waitReady(fCancelSend),a);});
             sent=report.sent>0; status=report.sent==1?"1 message sent.":std::to_string(report.sent)+" messages sent.";
             if (report.failed || report.uncertain) status+=" Open the Outbox to review delivery problems.";
         } catch (const std::exception& error) { status=error.what(); }
         BMessage done(kSendDone); done.AddBool("sent",sent); done.AddString("status",status.c_str()); target.SendMessage(&done);
     });
+}
+// The name of the account of a Proton user; of any Proton account for no user.
+std::string MailWindow::ProtonAccountName(const std::string& user)
+{
+    for (const auto& a : fStore->accounts()) if (a.provider==Provider::Proton && (user.empty() || a.incoming.username==user)) return a.name;
+    return {};
+}
+// The engine downloads a mailbox once, after the first sign-in. Mail shows
+// what has arrived so far, and everything as soon as the download is done.
+void MailWindow::ProtonSynced(BMessage* message)
+{
+    auto name=ProtonAccountName(message->GetString("user","")); std::string state=message->GetString("state","");
+    if (name.empty()) return;
+    bool idle=!fSyncing && !fSending && !fAccountsOpen;
+    if (state=="finished") {
+        if (idle) { fStatus->SetText(("Proton Mail has downloaded "+name+".").c_str()); CheckMail(); }
+        else fProtonCheck=true;
+    } else if (state=="failed") {
+        if (idle) fStatus->SetText(("Proton Mail could not finish downloading "+name+". It will try again.").c_str());
+    } else if (idle) {
+        int percent=static_cast<int>(message->GetFloat("progress",0)*100);
+        fStatus->SetText(("Proton Mail is downloading "+name+": "+std::to_string(percent)+"%").c_str());
+        if (now()-fLastSync>=60) CheckMail();
+    }
+}
+void MailWindow::ProtonChanged()
+{
+    auto state=fProton->state(); std::set<std::string> connected,signedOut; bool arrived=false;
+    for (const auto& a : fStore->accounts()) {
+        if (a.provider!=Provider::Proton) continue;
+        auto* user=state.user(a.incoming.username);
+        if (user && user->connected()) { connected.insert(user->id); arrived|=!fProtonConnected.count(user->id); }
+        else if (state.ready && (!user || user->signedOut())) {
+            signedOut.insert(a.incoming.username);
+            // Proton ended the session, or the password changed elsewhere.
+            if (!fProtonSignedOut.count(a.incoming.username) && !fAccountsOpen)
+                fStatus->SetText(("Proton signed "+a.name+" out. Open File → Accounts to sign in again.").c_str());
+        }
+    }
+    fProtonConnected=std::move(connected); fProtonSignedOut=std::move(signedOut);
+    // A user connects after the network returns, long after a failed check.
+    if (arrived && !fSyncing && !fAccountsOpen && now()-fLastSync>=30) CheckMail();
 }
 void MailWindow::RefreshOutbox()
 {
@@ -1161,7 +1229,7 @@ void MailWindow::MessageReceived(BMessage* message)
                 }
                 else if (std::any_of(fComposers.begin(),fComposers.end(),[](const auto& item){return item.second.IsValid();}))
                     fStatus->SetText("Close your message drafts before editing accounts. They will be saved in Drafts.");
-                else if (!fAccountsOpen) { (new AccountWindow(this,fStore,fGoogle))->Show(); fAccountsOpen=true; }
+                else if (!fAccountsOpen) { (new AccountWindow(this,fStore,fGoogle,fProton))->Show(); fAccountsOpen=true; }
                 break;
             case kAccountsChanged: BuildSidebar(); Refresh(); break;
             case kAccountsClosed: fAccountsOpen=false; CheckMail(); break;
@@ -1192,8 +1260,14 @@ void MailWindow::MessageReceived(BMessage* message)
                 if (fNeedsSentCheck && !fSending) {
                     fNeedsSentCheck=false; if (!cancelled) CheckMail();
                 }
+                if (fProtonCheck && !fSyncing) { fProtonCheck=false; if (!cancelled) CheckMail(); }
                 break;
             }
+            case kProtonSync: ProtonSynced(message); break;
+            case kProtonChanged: ProtonChanged(); break;
+            case kProtonProblem:
+                if (!ProtonAccountName({}).empty()) { fStatus->SetText(message->GetString("message","")); fStatus->SetToolTip(message->GetString("message","")); }
+                break;
             case kImport:
                 if (!fImportPanel) { BMessenger target(this); fImportPanel=std::make_unique<BFilePanel>(B_OPEN_PANEL,&target,nullptr,B_FILE_NODE,true); }
                 fImportPanel->Show(); break;

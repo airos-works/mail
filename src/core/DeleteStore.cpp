@@ -54,7 +54,7 @@ bool Store::deleteLocked(Id id)
     const auto provider=static_cast<Provider>(find.number(1));
     const bool remote=find.number(2)!=0,moving=find.number(4)!=0;
     if (find.number(3)) throw std::runtime_error("Wait for the Sent copy check to finish before deleting this message.");
-    const bool imap=provider==Provider::Imap || provider==Provider::ProtonBridge;
+    const bool imap=provider==Provider::Imap || provider==Provider::ProtonBridge || provider==Provider::Proton;
     if (!remote || (!imap && provider!=Provider::Gmail && provider!=Provider::Pop3)) {
         Statement remove(db_,"DELETE FROM messages WHERE id=?"); remove.bind(1,id); remove.step();
         return true;

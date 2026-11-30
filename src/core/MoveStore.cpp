@@ -60,7 +60,7 @@ std::vector<PendingMove> Store::moveReviews()
     auto result=readMoves(db_,0);
     Statement s(db_,R"SQL(SELECT p.id,p.message_id,m.account_id,p.value,r.folder,r.epoch,r.locator,p.error,m.subject,a.name
  FROM pending_changes p JOIN messages m ON m.id=p.message_id JOIN accounts a ON a.id=m.account_id
- JOIN remote_messages r ON r.message_id=m.id WHERE p.kind='move' AND a.provider IN(1,4)
+ JOIN remote_messages r ON r.message_id=m.id WHERE p.kind='move' AND a.provider IN(1,4,5)
  AND NOT EXISTS(SELECT 1 FROM remote_moves WHERE message_id=m.id))SQL");
     while (s.step()) {
         PendingMove move;

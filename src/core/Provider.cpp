@@ -716,9 +716,11 @@ bool envelopeAddress(const std::string& address)
 }
 SentCopyMode sentCopyMode(const Account& account)
 {
-    if (account.provider!=Provider::Imap && account.provider!=Provider::ProtonBridge) return SentCopyMode::Local;
+    // Proton's SMTP service saves the Sent copy itself, through either route.
+    const bool proton=account.provider==Provider::ProtonBridge || account.provider==Provider::Proton;
+    if (account.provider!=Provider::Imap && !proton) return SentCopyMode::Local;
     if (account.sentMode!=SentCopyMode::Automatic) return account.sentMode;
-    return account.provider==Provider::ProtonBridge?SentCopyMode::Server:SentCopyMode::Upload;
+    return proton?SentCopyMode::Server:SentCopyMode::Upload;
 }
 bool MailProvider::remove(const RemoteLocation&)
 { throw NetworkError(NetworkFailure::Unsupported,"This account cannot delete messages on the server."); }
@@ -744,9 +746,16 @@ void validateAccount(const Account& account)
     if (account.provider==Provider::Local) return;
     require(envelopeAddress(account.email),"Enter your email address.");
     if (account.provider==Provider::Gmail) return;
-    require(account.provider==Provider::Imap || account.provider==Provider::Pop3 || account.provider==Provider::ProtonBridge,"Unknown mail provider.");
+    if (account.provider==Provider::Proton) {
+        // Stored with the Proton user's identifier and no servers;
+        // protonSession() adds the engine's local ones to connect.
+        require(!account.incoming.username.empty() && !hasControl(account.incoming.username),"Sign in to Proton Mail to add this account.");
+        if (account.incoming.host.empty() && account.outgoing.host.empty()) return;
+    }
+    require(account.provider==Provider::Imap || account.provider==Provider::Pop3 || account.provider==Provider::ProtonBridge
+        || account.provider==Provider::Proton,"Unknown mail provider.");
     validateEndpoint(account.incoming); validateEndpoint(account.outgoing);
-    if (account.provider==Provider::ProtonBridge) for (const auto* e : {&account.incoming,&account.outgoing})
+    if (account.provider==Provider::ProtonBridge || account.provider==Provider::Proton) for (const auto* e : {&account.incoming,&account.outgoing})
         require(e->host=="127.0.0.1" || e->host=="localhost" || e->host=="::1","Proton Mail Bridge must connect to a local loopback address.");
 }
 std::string imapRemoteKey(const RemoteLocation& l)
@@ -757,7 +766,8 @@ std::unique_ptr<MailProvider> connectMail(const Account& account,const std::stri
 {
     validateAccount(account);
     require(password.find('\0')==std::string::npos,"The password contains a null character.");
-    if (account.provider==Provider::Imap || account.provider==Provider::ProtonBridge)
+    if (account.provider==Provider::Proton) validateEndpoint(account.incoming);
+    if (account.provider==Provider::Imap || account.provider==Provider::ProtonBridge || account.provider==Provider::Proton)
         return std::make_unique<ImapProvider>(account,password,cancelled);
     if (account.provider==Provider::Pop3) return std::make_unique<PopProvider>(account,password,cancelled);
     throw NetworkError(NetworkFailure::Unsupported,"This account needs a different mail provider.");

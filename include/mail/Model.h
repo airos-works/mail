@@ -7,7 +7,9 @@
 namespace mail {
 using Id = std::int64_t;
 using Timestamp = std::int64_t; // UTC seconds since the Unix epoch.
-enum class Provider { Local, Imap, Pop3, Gmail, ProtonBridge };
+// Stored as numbers: only append. ProtonBridge reaches a separately installed
+// Bridge application; Proton is signed in inside Mail (see Proton.h).
+enum class Provider { Local, Imap, Pop3, Gmail, ProtonBridge, Proton };
 enum class Security { TLS, StartTLS };
 enum class SentCopyMode { Automatic, Upload, Server, Local };
 

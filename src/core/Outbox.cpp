@@ -4,7 +4,8 @@
 #include <ctime>
 namespace mail {
 DeliveryReport deliverQueued(Store& store,const std::function<std::string(const Account&)>& password,const std::atomic<bool>& cancelled,
-    const std::function<std::unique_ptr<GmailApi>(const Account&)>& gmail)
+    const std::function<std::unique_ptr<GmailApi>(const Account&)>& gmail,
+    const std::function<ProtonSession(const Account&)>& proton)
 {
     DeliveryReport report;
     while (!cancelled) {
@@ -21,6 +22,10 @@ DeliveryReport deliverQueued(Store& store,const std::function<std::string(const 
                 verifyGmailIdentity(*a,api->profile());
                 receipt=o.gmailDraft.empty()?api->send(o.raw,o.recipients,o.providerThread)
                     :api->sendDraft(o.gmailDraft,o.raw,o.recipients,o.providerThread);
+            } else if (a->provider==Provider::Proton) {
+                if (!proton) throw NetworkError(NetworkFailure::Unsupported,"Proton Mail is not available in this copy of Mail.");
+                auto session=proton(*a);
+                sendSmtp(session.account,session.password,o.from,o.recipients,o.raw,cancelled);
             } else sendSmtp(*a,password(*a),o.from,o.recipients,o.raw,cancelled);
             delivered=true;
             store.finishOutgoing(o.id,"sent","",std::time(nullptr),receipt); ++report.sent;
