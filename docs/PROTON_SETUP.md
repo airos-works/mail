@@ -112,5 +112,10 @@ Pass it to the build with `MAIL_PROTON_ENGINE` and `MAIL_PROTON_SOURCE` (see
   finds everything remembered. With `MAIL_PROTON_UI_CLIENT=…/mail_native_proton`
   (on air/OS) they drive Mail's real windows through both kinds of sign-in.
 
+`bash tools/build-proton-fixture.sh` builds the fork's test binary for air/OS
+and `python3 tools/test-native-proton.py` runs both of those in the Mail VM,
+like the other native fixtures; the log and screenshots are saved under
+`.cache/vm`.
+
 No test uses Proton's service or a real account. A paid Proton account is
 needed for the one check they cannot make: signing in to Proton itself.
