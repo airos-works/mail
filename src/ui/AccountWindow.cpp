@@ -514,11 +514,13 @@ void AccountWindow::UpdateProton()
     fProtonSignIn->SetEnabled(fProtonStep!=kProtonWorking); fProtonCancel->SetEnabled(busy);
     const ProtonUser* user=nullptr; ProtonState state;
     if (existing && fProton && fProton->running()) { state=fProton->state(); user=state.user(fEditing.incoming.username); }
-    fProtonSignOut->SetEnabled(!busy && user && !user->signedOut());
+    bool signedIn=user && !user->signedOut();
+    fProtonSignOut->SetEnabled(!busy && signedIn);
     fNote->SetText("Mail keeps your Proton sign-in, locked with a key in the system key store.");
     fHint->SetText(existing?"Sign in again only if Mail asks for it.":"You sign in once. Your Proton password is not stored.");
     if (!busy) fProtonStatus->SetText(ProtonStatus().c_str());
-    SetDefaultButton(busy || !existing?fProtonSignIn:fSave);
+    // Return signs in wherever that is what the panel is waiting for.
+    SetDefaultButton(busy || !signedIn?fProtonSignIn:fSave);
 }
 void AccountWindow::SetProtonStep(int step,const std::string& status)
 {
