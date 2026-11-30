@@ -1087,6 +1087,7 @@ foundation below is tested but is not connected to background draft saves.
 | IMAP accounts | TLS/STARTTLS, folders, UIDVALIDITY, PEEK receive, flags, durable MOVE/COPY recovery with targeted removal, native move review/retry and recoverable Sent uploads; host/native fixtures pass | Large-mailbox incremental sync/IDLE, folder mapping and other capability cases, live-server tests |
 | POP3 accounts | TLS/STARTTLS, UIDL deduplication, RETR, retained server messages and local organization; host/native fixtures pass | Large mailboxes, disappearance/reconnect coverage and live-server tests |
 | Gmail API and Google login | Native sign-in, key-store tokens/refresh, receive/send, revoke/reconnect, Sent reconciliation, background drafts and explicit ambiguous-save recovery pass disposable host/native fixtures | Registered Desktop client and live browser/account validation, rewritten Message-ID cases, cross-client races, quota/backoff and large mailboxes |
+| Proton Mail, signed in inside Mail | Account type with in-window sign-in (password, authenticator code, mailbox password, browser check), Bridge's engine as Mail's helper, runtime endpoints and password, automatic checks during and after the first download, sign out/in and removal; scripted, real-engine and native window tests pass | A successful sign-in to a real paid Proton account, the key store prompt of an installed Mail, security-key sign-in, sending from a second address of the same user |
 | Proton Mail Bridge | Local-only preset, separate credentials, verified certificate trust, native real-engine receive/send/reply/moves/Sent and restart fixture with three identities | Live Proton account, installed Bridge GUI/key-store workflow and certificate export interaction |
 | Haiku icon standards | Original vector icon, source generator, native 16/32/64 rendering accepted; installed Tracker and Deskbar icons visually reviewed | Broader DPI/theme review |
 | Images and attachment drag and drop | Positioned body drops, native inline bitmap layout, tracked delayed transfers, Mail clipboard image transfer, native Tracker export, image preview, attachment controls and CID delivery; native checks pass | Image resizing/cropping, multiple-file export, broader external-app negotiation and large-file import responsiveness |
@@ -1193,6 +1194,76 @@ the reader instead of failing when the import's last refresh rebuilds the
 list. Package `airos_mail-0.1.0~dev1-10` builds from this tree. Not tested:
 live Gmail, Proton Bridge or third-party IMAP accounts, and deletion of very
 large Trash folders (one transaction, one alert).
+
+## Proton Mail sign-in inside Mail
+
+Added 2026-11-30. Setting up Proton Mail used to mean installing Proton Mail
+Bridge, signing in there, exporting its certificate and copying its generated
+username, password and ports into Mail. Mail now has the account type
+**Proton Mail**: the person enters a Proton email address and password in
+**File → Accounts**, plus an authenticator code, mailbox password or browser
+verification when Proton asks for one, and that is the whole setup. The
+[setup guide](PROTON_SETUP.md) describes it for users.
+
+- The Bridge engine runs as Mail's own helper, `lib/mail/ProtonEngine`: the
+  program `cmd/mail-engine` of the air/OS Bridge fork (GPL, a separate
+  process), without window, tray icon, updater or key store access. Mail starts
+  it on the first use of a Proton account and stops it on exit; the helper also
+  stops by itself when Mail's end of its pipe closes.
+- Mail and the helper speak JSON lines over the helper's standard input and
+  output (`include/mail/Proton.h`, `src/core/Proton.cpp`; the protocol is
+  documented in the fork's `docs/haiku/MAIL_ENGINE.md`). Mail passes the vault
+  key, which it keeps in the system key store, and drives the sign-in; the
+  helper reports its loopback IMAP/SMTP ports (free ones, new at every start),
+  its certificate and each user's local password.
+- A Proton account's row stores the Proton user's identifier and no server,
+  certificate or password. `protonSession()` fills them in from the running
+  helper for every mail check and every send, which is what keeps them up to
+  date. IMAP, SMTP, Sent-copy reconciliation, moves and deletion are the code
+  already used for Bridge accounts.
+- The helper downloads a mailbox once after the first sign-in. Mail shows the
+  progress in its status line, checks mail every minute meanwhile and again
+  when the download finishes, and checks at once when a user reconnects after
+  the network returns. A session that Proton ended is reported in the status
+  line; signing in again reconnects the same account and mailbox.
+- **Sign out…** keeps the account and its mail; **Remove…** also deletes the
+  helper's copy of the mailbox. A separately installed Bridge still works as
+  **Proton Mail Bridge (separate app)**.
+
+Evidence, all without Proton's service or a real account unless noted:
+
+- `mail_proton` (host CTest, 61 checks): Mail's engine client against the
+  scripted engine `tests/proton_fixture.py`: missing helper, missing key, every
+  sign-in step and its failure, state and download progress, the stored account
+  and its session, sign out, removal, restart with remembered users, a helper
+  that dies and is started again, an offline start.
+- The fork's `go test ./internal/mailengine` (race detector on): the protocol
+  against a scripted Bridge, and the real Bridge against go-proton-api's local
+  server, including a second run that finds the user connected again.
+- `TestMailClient` with `mail_proton_tests` (34 + 18 checks), on Linux and
+  natively on air/OS (x399): Mail's IMAP, SMTP and store code through the real
+  helper: sign-in with a Proton password alone, an untrusted certificate and a
+  wrong local password refused, folders mapped, a message sent and received,
+  Proton's own Sent copy adopted, read/star/archive/restore, then a second
+  process that needs no sign-in and downloads nothing twice, and a sign-out
+  and sign-in that returns to the same mailbox.
+- `TestMailWindow` with `mail_native_proton` on air/OS (x399): the real
+  Accounts window through [sign-in](evidence/native-proton-sign-in.png), the
+  [authenticator code](evidence/native-proton-code.png) with a wrong code first,
+  the [saved account](evidence/native-proton-signed-in.png), a cancelled
+  sign-in and removal; then through the real helper: sign-in, the
+  [mail check after closing Accounts](evidence/native-proton-mailbox.png),
+  sign out and sign in again to the same account.
+- Against Proton itself, with a made-up account name: the production helper on
+  Linux and on air/OS, the latter from Mail's Accounts window, reports
+  Proton's refusal as "The username or password is not correct."
+
+Not tested: a successful sign-in to a real paid Proton account (it needs one);
+the system key store's permission prompt and the vault key of an installed
+Mail (the tests use a fixture key; a test program asking for the keyring gets
+the system's permission dialog, which was left for the person at the machine);
+security-key sign-in, which the port does not support; sending from a second
+address of the same Proton user.
 
 ## Follow-up enhancements and live validation
 

@@ -1,8 +1,9 @@
 # Mail for air/OS
 
-Mail is a native email application for multiple IMAP, POP3 and Gmail accounts.
-Proton Mail accounts use the separately installed Proton Mail Bridge. This is
-a development build; live-provider qualification is still in progress.
+Mail is a native email application for multiple IMAP, POP3, Gmail and Proton
+Mail accounts. Proton Mail accounts sign in inside Mail; no Bridge application
+is needed. This is a development build; live-provider qualification is still
+in progress.
 
 ## Install and open
 
@@ -28,9 +29,10 @@ mailto links open in it.
 
 Use **File → Accounts → Add** to configure an account. For Gmail, follow
 [Google setup](GOOGLE_SETUP.md); a registered Desktop OAuth client is required.
-For Proton, follow [Bridge setup](BRIDGE_SETUP.md), start Bridge first and use
-its local IMAP/SMTP credentials and certificate trust. These differ from your
-Proton account password.
+For Proton Mail, choose the **Proton Mail** account type and sign in with your
+Proton email address and password; see [Proton setup](PROTON_SETUP.md). (A
+separately installed Proton Mail Bridge can still be used instead, with its
+own credentials: [Bridge setup](BRIDGE_SETUP.md).)
 
 Mail stores cached messages, drafts and organization in
 `~/config/settings/Mail/mail.db`. Passwords and OAuth refresh tokens are stored

@@ -66,6 +66,9 @@ public:
     void start();
     // Asks the helper to finish, waits for it, and stops it if it does not.
     void stop();
+    // Stops for good: later starts fail as cancelled. For Mail's own exit,
+    // where a waiting worker must not bring the helper back.
+    void close();
     bool running() const;
     ProtonState state() const;
     // Starts the helper if needed and waits until it is ready.

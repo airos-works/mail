@@ -1,4 +1,5 @@
 #include "Credentials.h"
+#include "mail/Mime.h"
 #include <DataIO.h>
 #include <Application.h>
 #include <Entry.h>
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
+#include <thread>
 
 namespace mail::ui {
 namespace {
@@ -72,6 +74,60 @@ void RemoveCredentials(const Account& account)
     auto status=store.GetKey(B_KEY_TYPE_GENERIC,kService,account.credentialId.c_str(),key);
     if (status==B_ENTRY_NOT_FOUND) return;
     check(status); check(store.RemoveKey(key));
+}
+namespace {
+constexpr const char* kProtonVault="proton-engine-vault";
+// The key that encrypts the engine's saved Proton sessions. Mail makes it once
+// and keeps it with its other secrets; the engine never touches the key store.
+std::string ProtonVaultKey()
+{
+    BKeyStore store; BKey key;
+    auto status=store.GetKey(B_KEY_TYPE_GENERIC,kService,kProtonVault,key);
+    if (status==B_OK) return std::string(reinterpret_cast<const char*>(key.Data()),key.DataLength());
+    if (status!=B_ENTRY_NOT_FOUND) check(status);
+    char bytes[32]; BFile random("/dev/urandom",B_READ_ONLY);
+    if (random.InitCheck()!=B_OK || random.Read(bytes,sizeof bytes)!=static_cast<ssize_t>(sizeof bytes))
+        throw std::runtime_error("Could not make a key for Proton Mail.");
+    auto text=base64Encode(std::string_view(bytes,sizeof bytes));
+    BKey created; check(created.SetTo(B_KEY_PURPOSE_GENERIC,kService,kProtonVault,reinterpret_cast<const uint8*>(text.data()),text.size()));
+    check(store.AddKey(created));
+    return text;
+}
+std::string ProtonHelper()
+{
+    app_info info;
+    if (!be_app || be_app->GetAppInfo(&info)!=B_OK) return {};
+    BEntry executable(&info.ref),parent; BPath path;
+    if (executable.GetParent(&parent)!=B_OK || parent.GetPath(&path)!=B_OK) return {};
+    // A development build keeps it beside Mail; the package in lib/mail.
+    BPath beside(path); beside.Append("ProtonEngine");
+    if (BEntry(beside.Path()).Exists()) return beside.Path();
+    BPath installed(path); installed.Append("../lib/mail/ProtonEngine",true);
+    return installed.InitCheck()==B_OK?installed.Path():"";
+}
+}
+std::shared_ptr<ProtonEngine> MakeProtonEngine(const std::string& database)
+{
+    ProtonOptions options; options.executable=ProtonHelper(); options.vaultKey=ProtonVaultKey;
+    BPath settings,cache,custom(database.c_str()),folder;
+    if (find_directory(B_USER_SETTINGS_DIRECTORY,&settings)!=B_OK || settings.Append("Mail")!=B_OK
+        || find_directory(B_USER_CACHE_DIRECTORY,&cache)!=B_OK || cache.Append("Mail/proton")!=B_OK)
+        throw std::runtime_error("Could not find your settings folder.");
+    // A database somewhere else has its own Proton sign-ins beside it.
+    if (!database.empty() && custom.GetParent(&folder)==B_OK && std::string(folder.Path())!=settings.Path()) {
+        settings=folder; cache=folder; cache.Append("proton-cache");
+    }
+    settings.Append("proton");
+    options.settings=settings.Path(); options.cache=cache.Path();
+    return std::make_shared<ProtonEngine>(std::move(options));
+}
+void AskProtonEngine(std::shared_ptr<ProtonEngine> engine,std::function<void(ProtonEngine&)> request)
+{
+    if (!engine) return;
+    std::thread([engine,request] {
+        static const std::atomic<bool> never{false};
+        try { engine->waitReady(never,std::chrono::seconds(60)); request(*engine); } catch (const std::exception&) {}
+    }).detach();
 }
 GoogleClient ReadGoogleClient()
 {

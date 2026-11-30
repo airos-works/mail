@@ -201,7 +201,8 @@ int real(const std::string& configPath,const std::string& phase)
     if(phase=="exercise") {
         check(ready.users.empty(),"a new engine has nobody signed in");
         engine.login(users[0].first,"not the password");
-        auto step=heard.login("wrong password"); check(step.step=="error" && step.code=="bad-credentials","Proton refuses a wrong password");
+        // The local API server refuses without Proton's own error code; the scripted engine covers that.
+        auto step=heard.login("wrong password"); check(step.step=="error" && !step.message.empty(),"a wrong password is refused");
         for(std::size_t i=0;i<users.size();++i) {
             auto id=signIn(i); auto state=heard.state(connected(id),"the engine downloads the mailbox");
             Account a=protonAccount(*state.user(id)); a.name="Proton "+std::to_string(i+1); a.id=store.saveAccount(a);

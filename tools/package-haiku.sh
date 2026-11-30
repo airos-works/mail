@@ -27,6 +27,13 @@ MAIL_ARTIFACTS=$(cd -- "$MAIL_ARTIFACTS" && pwd)
 MAIL_STAGE=$(mktemp -d "$MAIL_ROOT/.cache/package-stage-XXXXXX")
 trap 'rm -rf -- "$MAIL_STAGE"' EXIT
 cmake --install "$MAIL_BUILD" --prefix "$MAIL_STAGE"
+# Proton Mail sign-in needs the engine helper (configure with -DMAIL_PROTON_ENGINE
+# and -DMAIL_PROTON_SOURCE; tools/build-proton-engine.sh builds it). A package
+# without it must be asked for.
+if [[ ! -x $MAIL_STAGE/lib/mail/ProtonEngine && ${MAIL_WITHOUT_PROTON:-0} != 1 ]]; then
+    echo 'This build has no Proton engine helper. Configure it with MAIL_PROTON_ENGINE, or set MAIL_WITHOUT_PROTON=1.' >&2
+    exit 1
+fi
 # strip removes appended resources; restore both app metadata and embedded fonts.
 # Mail replaces Haiku's Mail: apps/Mail, with its preview helper in lib/mail.
 for app in apps/Mail lib/mail/MailPreview; do

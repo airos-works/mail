@@ -21,7 +21,7 @@ constexpr uint32 kAccountsChanged='macC';
 constexpr uint32 kAccountsClosed='macX';
 class AccountWindow : public BWindow {
 public:
-    AccountWindow(BWindow* owner,std::shared_ptr<Store> store,GoogleOptions google={});
+    AccountWindow(BWindow* owner,std::shared_ptr<Store> store,GoogleOptions google={},std::shared_ptr<ProtonEngine> proton={});
     ~AccountWindow() override;
     void MessageReceived(BMessage*) override;
     bool QuitRequested() override;
@@ -40,6 +40,16 @@ private:
     void FinishGoogle();
     void CommitGoogle();
     void SetGoogleBusy(bool);
+    // Proton Mail: the person signs in here and Mail's engine does the rest.
+    void StartProton(bool verified=false);
+    void ContinueProton();
+    void CancelProton();
+    void ProtonLogin(BMessage*);
+    void CommitProton();
+    void SignOutProton();
+    void SetProtonStep(int step,const std::string& status);
+    void UpdateProton();
+    std::string ProtonStatus() const;
     Endpoint ReadEndpoint(const ServerFields&) const;
     BView* MakeServer(const char* name,ServerFields& fields,bool outgoing);
     void SetServer(ServerFields&,const Endpoint&);
@@ -77,5 +87,14 @@ private:
     std::optional<GoogleTokens> fAuthorized;
     std::optional<GmailProfile> fGoogleProfile;
     std::string fGoogleError;
+    std::shared_ptr<ProtonEngine> fProton;
+    int fProtonListener=0;
+    BTextControl *fProtonPassword,*fProtonCode;
+    BTextView* fProtonStatus;
+    BButton *fProtonSignIn,*fProtonCancel,*fProtonSignOut;
+    int fProtonStep=0; // What the sign-in waits for; see AccountWindow.cpp.
+    std::string fProtonUser; // Signed in; its account is saved once the engine has connected it.
+    std::thread fProtonWorker;
+    std::atomic<bool> fCancelProton{false};
 };
 }

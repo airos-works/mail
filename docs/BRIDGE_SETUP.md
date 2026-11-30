@@ -1,5 +1,11 @@
 # Connect Proton Mail Bridge to Mail
 
+Mail can sign in to Proton by itself: the account type **Proton Mail** needs
+only your Proton email address and password, and no Bridge application. See
+[Proton setup](PROTON_SETUP.md). This guide is for the other route, a
+separately installed Bridge with the account type **Proton Mail Bridge
+(separate app)**.
+
 Run Bridge and Mail on the same air/OS machine. Mail connects to Bridge's
 local IMAP and SMTP services; Bridge handles the Proton account and encryption.
 
@@ -21,7 +27,7 @@ Hardware security-key login is still pending in that port.
 
 ## Add the account in Mail
 
-Open **File → Accounts → Add** and choose **Proton Mail Bridge**. Enter a name
+Open **File → Accounts → Add** and choose **Proton Mail Bridge (separate app)**. Enter a name
 and the email address shown by Bridge, then configure both servers:
 
 | Setting | Incoming | Outgoing |

@@ -26,7 +26,8 @@ class ReaderView;
 class MailboxItem;
 class MailWindow : public BWindow {
 public:
-    explicit MailWindow(std::shared_ptr<Store> store,GoogleOptions google={},std::string database={});
+    // Without a Proton engine the window makes Mail's own (see MakeProtonEngine).
+    explicit MailWindow(std::shared_ptr<Store> store,GoogleOptions google={},std::string database={},std::shared_ptr<ProtonEngine> proton={});
     ~MailWindow() override;
     void MessageReceived(BMessage*) override;
     bool QuitRequested() override;
@@ -51,6 +52,9 @@ private:
     void SetBusy(bool busy);
     void Compose(uint32 action,Id draft=0,const std::string& to={},const std::string& subject={});
     void SendQueued();
+    void ProtonSynced(BMessage*);
+    void ProtonChanged();
+    std::string ProtonAccountName(const std::string& user);
     void RefreshOutbox();
     void RefreshReminders(bool notify=false);
     void OpenSnooze(const std::vector<Id>&);
@@ -88,6 +92,10 @@ private:
     BMessenger fDraftReview;
     BMessenger fSnooze,fReminders;
     std::string fDatabase;
+    std::shared_ptr<ProtonEngine> fProton;
+    int fProtonListener = 0;
+    std::set<std::string> fProtonConnected,fProtonSignedOut; // Proton users, as last reported.
+    bool fProtonCheck = false; // The engine finished a download during a mail check.
     std::map<int,BMessenger> fOrganization;
     std::unique_ptr<BFilePanel> fImportPanel;
     std::unique_ptr<BFilePanel> fSavePanel;

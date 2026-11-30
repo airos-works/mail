@@ -81,7 +81,7 @@ struct ProtonEngine::Impl {
     std::condition_variable changed;
     ProtonState state;
     std::string failure; // Why the engine cannot work, since its last start.
-    bool alive=false,stopping=false,heard=false;
+    bool alive=false,stopping=false,heard=false,closed=false;
     pid_t pid=-1;
     std::thread reader;
     std::mutex writing;
@@ -223,11 +223,20 @@ struct ProtonEngine::Impl {
     }
 };
 ProtonEngine::ProtonEngine(ProtonOptions options) : impl_(std::make_unique<Impl>()) { impl_->options=std::move(options); }
-ProtonEngine::~ProtonEngine() { stop(); }
+ProtonEngine::~ProtonEngine() { close(); }
+void ProtonEngine::close()
+{
+    { std::lock_guard<std::mutex> guard(impl_->mutex); impl_->closed=true; }
+    impl_->changed.notify_all(); stop();
+}
 void ProtonEngine::start()
 {
     std::lock_guard<std::mutex> lifecycle(impl_->lifecycle);
-    { std::lock_guard<std::mutex> guard(impl_->mutex); if (impl_->alive) return; }
+    {
+        std::lock_guard<std::mutex> guard(impl_->mutex);
+        if (impl_->closed) throw NetworkError(NetworkFailure::Cancelled,"Mail is closing.");
+        if (impl_->alive) return;
+    }
     if (impl_->reader.joinable()) impl_->reader.join();
     impl_->spawn();
 }
@@ -255,6 +264,7 @@ ProtonState ProtonEngine::waitReady(const std::atomic<bool>& cancelled,std::chro
     auto deadline=std::chrono::steady_clock::now()+timeout;
     std::unique_lock<std::mutex> lock(impl_->mutex);
     for (;;) {
+        if (impl_->closed) throw NetworkError(NetworkFailure::Cancelled,"Mail is closing.");
         if (impl_->state.ready) return impl_->state;
         if (!impl_->alive) throw NetworkError(NetworkFailure::Connection,
             impl_->failure.empty()?"Proton Mail could not start in Mail.":impl_->failure);
