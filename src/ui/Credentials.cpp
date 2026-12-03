@@ -30,20 +30,27 @@ void validate(const Account& account)
         throw std::runtime_error("This account has no valid credential identifier.");
 }
 }
-Credentials LoadCredentials(const Account& account)
+bool FindCredentials(const Account& account,Credentials& credentials)
 {
     validate(account);
     BKeyStore store; BKey key;
     auto status=store.GetKey(B_KEY_TYPE_GENERIC,kService,account.credentialId.c_str(),key);
-    if (status==B_ENTRY_NOT_FOUND) throw std::runtime_error(account.provider==Provider::Gmail
-        ? "Open Accounts and sign in to Google again for "+account.name+"."
-        : "Open Accounts and enter the password for "+account.name+".");
+    if (status==B_ENTRY_NOT_FOUND) return false;
     check(status);
     BMemoryIO data(key.Data(),key.DataLength()); BMessage message;
     check(message.Unflatten(&data));
     const char* incoming=nullptr; const char* outgoing=nullptr;
     check(message.FindString("incoming",&incoming)); check(message.FindString("outgoing",&outgoing));
-    return {incoming,outgoing};
+    credentials={incoming,outgoing};
+    return true;
+}
+Credentials LoadCredentials(const Account& account)
+{
+    Credentials credentials;
+    if (!FindCredentials(account,credentials)) throw std::runtime_error(account.provider==Provider::Gmail
+        ? "Open Accounts and sign in to Google again for "+account.name+"."
+        : "Open Accounts and enter the password for "+account.name+".");
+    return credentials;
 }
 void SaveCredentials(const Account& account,const Credentials& credentials)
 {
@@ -128,6 +135,23 @@ void AskProtonEngine(std::shared_ptr<ProtonEngine> engine,std::function<void(Pro
         static const std::atomic<bool> never{false};
         try { engine->waitReady(never,std::chrono::seconds(60)); request(*engine); } catch (const std::exception&) {}
     }).detach();
+}
+SettingsSyncKeys SettingsSyncKeyStore()
+{
+    SettingsSyncKeys keys;
+    keys.find=[](const Account& account,std::string& incoming,std::string& outgoing) {
+        Credentials credentials;
+        if (!FindCredentials(account,credentials)) return false;
+        incoming=credentials.incoming; outgoing=credentials.outgoing; return true;
+    };
+    keys.save=[](const Account& account,const std::string& incoming,const std::string& outgoing) {
+        // A Google account's key is also written by its token refresh.
+        std::unique_lock<std::mutex> guard(googleMutex,std::defer_lock);
+        if (account.provider==Provider::Gmail) guard.lock();
+        SaveCredentials(account,{incoming,outgoing});
+    };
+    keys.remove=[](const Account& account) { RemoveCredentials(account); };
+    return keys;
 }
 GoogleClient ReadGoogleClient()
 {

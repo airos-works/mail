@@ -5,7 +5,9 @@ replaces Haiku's Mail. Local builds are `0.1.0~dev1-REVISION`; air/OS images
 build `0.1.0~gitDATE-1` from the commit pinned in airos-ci's
 `apps/mail.lock.json` (`MAIL_VERSION` sets it). The package installs
 `apps/Mail` (with Haiku's Mail icon), its preview helper as
-`lib/mail/MailPreview`, the Deskbar entry **Applications → Mail**, and a
+`lib/mail/MailPreview`, the Deskbar entry **Applications → Mail**, the
+settings sync definition `data/settings_sync/mail.json` (from
+`resources/settings_sync/mail.json`, installed by `cmake --install`), and a
 post-install script that opens email messages and mailto links in it. air/OS
 x86_64 images leave Haiku's Mail out; on a system that still has it, this
 package's `apps/Mail` and Deskbar entry take its place.

@@ -248,6 +248,18 @@ MailWindow::MailWindow(std::shared_ptr<Store> store,GoogleOptions google,std::st
         listener.state=[target](const ProtonState&) { target.SendMessage(kProtonChanged); };
         fProtonListener=fProton->listen(std::move(listener));
     }
+    {
+        // Proton accounts that settings sync removed while Mail was closed:
+        // the engine deletes its copy of their mailboxes, unless the same
+        // Proton user has an account again.
+        auto sync=fStore->settingsSyncState();
+        if (!sync.protonRemovals.empty()) {
+            for (const auto& a : fStore->accounts()) if (a.provider==Provider::Proton) sync.protonRemovals.erase(a.incoming.username);
+            for (const auto& user : sync.protonRemovals)
+                AskProtonEngine(fProton,[user](ProtonEngine& engine) { engine.remove(user); });
+            sync.protonRemovals.clear(); fStore->saveSettingsSyncState(sync);
+        }
+    }
     for (const auto& a : fStore->accounts()) if (a.provider==Provider::Local) { fLocalAccount=a.id; break; }
     if (!fLocalAccount) { Account local; local.name="On this computer"; fLocalAccount=fStore->saveAccount(local); }
     fStore->recoverOutgoing();
@@ -442,6 +454,16 @@ void MailWindow::LoadSettings()
     const char* key=nullptr;
     for (int32 i=0;settings.FindString("collapsed",i,&key)==B_OK;++i) fCollapsed.insert(key);
     if (settings.FindString("view",&key)==B_OK) fViewName=key;
+}
+// Settings sync watches this file, not the database (which also changes
+// with every message, and is too large for it to watch): a change asks the
+// cloud storage server for a new export of the accounts.
+void MailWindow::AccountsChanged()
+{
+    if (fDatabase.empty()) return;
+    BFile file((fDatabase+".accounts-changed").c_str(),B_WRITE_ONLY|B_CREATE_FILE|B_ERASE_FILE);
+    static const char kText[]="Mail's accounts changed: settings sync exports them again.\n";
+    if (file.InitCheck()==B_OK) file.Write(kText,sizeof kText-1);
 }
 void MailWindow::SaveSettings()
 {
@@ -1206,8 +1228,8 @@ void MailWindow::MessageReceived(BMessage* message)
                     fStatus->SetText("Close your message drafts before editing accounts. They will be saved in Drafts.");
                 else if (!fAccountsOpen) { (new AccountWindow(this,fStore,fGoogle,fProton))->Show(); fAccountsOpen=true; }
                 break;
-            case kAccountsChanged: BuildSidebar(); Refresh(); break;
-            case kAccountsClosed: fAccountsOpen=false; CheckMail(); break;
+            case kAccountsChanged: BuildSidebar(); Refresh(); AccountsChanged(); break;
+            case kAccountsClosed: fAccountsOpen=false; AccountsChanged(); CheckMail(); break;
             case kCheckMail: CheckMail(); break;
             case kSyncProgress:
                 if (message->GetBool("import",false)) {

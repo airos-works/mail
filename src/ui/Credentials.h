@@ -1,10 +1,15 @@
 #pragma once
 #include "mail/Gmail.h"
 #include "mail/Proton.h"
+#include "mail/SettingsSync.h"
 
 namespace mail::ui {
 struct Credentials { std::string incoming; std::string outgoing; };
 Credentials LoadCredentials(const Account&);
+// False when the account has no key (LoadCredentials says to enter it).
+bool FindCredentials(const Account&,Credentials&);
+// The key store as settings sync reads and writes it (mail/SettingsSync.h).
+SettingsSyncKeys SettingsSyncKeyStore();
 void SaveCredentials(const Account&,const Credentials&);
 void RemoveCredentials(const Account&);
 // Production uses Google's fixed endpoints and the system browser. Tests can

@@ -1,0 +1,13 @@
+{
+	"id": "mail",
+	"name": "Mail",
+	"description": "Your email accounts with their passwords, Google sign-ins and trusted certificates (Proton Mail accounts ask you to sign in again)",
+	"signature": "application/x-vnd.air-Mail",
+	"exporter": true,
+	"files": [
+		"Mail/mail.db.accounts-changed",
+		"Mail/google-client.json",
+		"Mail/certificates/*"
+	],
+	"present": [ "Mail/mail.db" ]
+}

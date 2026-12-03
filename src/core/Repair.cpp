@@ -126,6 +126,9 @@ long long finish(const std::string& target, long long& removed, const std::funct
     }
     // Without a history cursor, the next Gmail check lists every message.
     if (hasTable(db.get(), "gmail_state")) exec(db.get(), "DELETE FROM gmail_state");
+    // An account row lost on a damaged page must not look removed to
+    // settings sync, which would remove it on the other computers too.
+    if (hasTable(db.get(), "settings_sync")) exec(db.get(), "DELETE FROM settings_sync WHERE kind='synced'");
     say("Checking the repaired database…");
     { Statement s(db.get(), "PRAGMA integrity_check"); s.step();
       if (s.text(0) != "ok") throw std::runtime_error("The repaired mail database failed SQLite's integrity check: " + s.text(0)); }

@@ -28,6 +28,8 @@ detailed test history and future enhancements.
   Proton Mail Bridge's engine as a helper of its own, so there is no Bridge to
   install and nothing about servers to enter or keep up to date. See
   [Proton setup](docs/PROTON_SETUP.md).
+- Settings sync: accounts, passwords and Google sign-ins come to the person's
+  other air/OS computers through Cloud Storage. See [Settings sync](#settings-sync).
 - Google account setup through the system browser, verified email identity,
   key-store tokens, coordinated refresh, reauthorization and explicit revocation.
   See [Google setup](docs/GOOGLE_SETUP.md) to configure the required client JSON.
@@ -252,6 +254,54 @@ Clicking a system notification opens that list. Mail checks deadlines every
 notifications; when closed, it catches up on overdue reminders at the next
 launch. No separate background service is installed. A reminder can remain in
 Mail even when system notification preferences suppress its notification.
+
+## Settings sync
+
+With settings sync turned on in air/OS's Cloud Storage preferences, Mail's
+accounts follow the person to their other computers: on a new computer they
+sign in to their cloud storage, turn on settings sync, and the accounts appear
+without being entered again. The cloud storage server asks Mail itself
+(`resources/settings_sync/mail.json`, installed as
+`data/settings_sync/mail.json`): it starts Mail with
+`--settings-sync-export FOLDER` or `--settings-sync-import FOLDER`, or sends
+these arguments to the Mail that runs. Started for this alone, Mail shows no
+window and quits when done; opening it meanwhile brings up its window after.
+Mail writes `FOLDER/.result` last: `ok`, or one line saying what failed.
+
+What comes over: every account but Mail's own "On this computer", with its
+name, address, servers, Sent copy setting and All inboxes choice; IMAP and POP3
+passwords; a Google account's sign-in (its refresh token and client: each
+computer gets access tokens of its own); trusted certificates (their text); and
+`google-client.json`. What does not: Proton Mail's sign-ins, which Mail's
+Proton engine keeps on each computer with a key that never leaves it (a Proton
+account comes over as settings and asks for the Proton password there, then
+keeps its account and identifier); a Proton Mail Bridge account's password and
+certificate, which each computer's Bridge makes for itself; downloaded mail,
+drafts, the outbox, sync positions, rules, smart folders, tags, window
+positions and the Proton engine's vault key.
+
+The folder holds `accounts/<identifier>.json` per account, `removed.json` (the
+accounts removed after they were synced) and `google-client.json`. The same
+settings give byte-identical files on any computer: sorted keys, no row IDs,
+paths, times or access tokens. An account is known by its credential
+identifier, which is random, made when it was added and carried to the other
+computers. The files are encrypted before they leave the computer.
+
+An import is a merge. Missing accounts are added and changed ones updated; an
+account set up separately on both computers (the same server and user, the same
+Google address or Proton user) becomes one, keeping its mail. A local account is
+removed only when another computer removed it after it was synced (it is in
+`removed.json`); one that was never synced stays and goes out with the next
+export, and one removed here does not come back. Mail keeps what it last
+exported or imported in its database (`settings_sync` table), so a database
+that starts over removes nothing elsewhere. An import waits for Mail to be
+closed: the cloud storage server holds incoming accounts until Mail quits and
+then starts it to bring them in. A running Mail answers an import
+with "Quit Mail to bring in the accounts from your other computer."; exports
+run while it runs. Closing **Accounts** writes `mail.db.accounts-changed`
+beside the database, the file the server watches (the database itself is too
+large to watch). A removed Proton account's mailbox copy is deleted by the
+Proton engine the next time Mail opens its window.
 
 ## Build and test
 

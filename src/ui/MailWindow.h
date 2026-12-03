@@ -75,6 +75,7 @@ private:
     void SelectView(const std::string& key);
     void LoadSettings();
     void SaveSettings();
+    void AccountsChanged();
     std::vector<Id> SelectedMessages();
     void Error(const std::string&);
     std::shared_ptr<Store> fStore;

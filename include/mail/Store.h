@@ -4,6 +4,7 @@
 #include "Provider.h"
 #include "Compose.h"
 #include "Gmail.h"
+#include "SettingsSync.h"
 #include <mutex>
 #include <set>
 
@@ -70,6 +71,13 @@ public:
     Id saveAccount(const Account&);
     std::vector<Account> accounts();
     void removeAccount(Id); // Removes only the local account/cache, never server mail.
+    // Settings sync (SettingsSyncStore.cpp). The state lives in the database,
+    // so a database that starts over also starts its sync history over.
+    SettingsSyncState settingsSyncState();
+    void saveSettingsSyncState(const SettingsSyncState&); // Writes only a change.
+    // Gives an account the identifier another computer has for it. The
+    // caller moves its key-store entry.
+    void setCredentialId(Id account,const std::string& credentialId);
     // A provider supplies an immutable remoteKey (including IMAP UIDVALIDITY).
     // Repeated ingestion updates content but preserves the user's local actions.
     Id ingest(const Message&);
