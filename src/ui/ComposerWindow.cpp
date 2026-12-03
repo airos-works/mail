@@ -1,15 +1,18 @@
 #include "ComposerWindow.h"
+#include "ComposerWindowPrivate.h"
 #include "DraftWindow.h"
 #include "DraftEditor.h"
 #include "PreviewTransfer.h"
 #include "Emoji.h"
 #include "AttachmentViews.h"
 #include "mail/Mime.h"
+#include <MobileKit.h>
 #include <Alert.h>
 #include <Button.h>
 #include <Clipboard.h>
 #include <Entry.h>
 #include <FilePanel.h>
+#include <GroupView.h>
 #include <LayoutBuilder.h>
 #include <ListView.h>
 #include <MenuBar.h>
@@ -40,9 +43,6 @@ public:
     Draft snapshot;
 };
 namespace {
-enum:uint32 { kChanged='cedt',kSave='csav',kSend='csnd',kAttach='catt',kRemove='crem',kInline='cinl',kDiscard='cdsc',
-    kBold='cbld',kItalic='cita',kUnderline='cund',kEmoji='cemo',kLink='clnk',kLinkDone='clnd',kCut='ccut',kCopy='ccpy',kPaste='cpst',
-    kFileSelected='casl',kPreview='capr' };
 void clear(BListView* list) { while (auto* item=list->RemoveItem(int32(0))) delete item; }
 class LinkWindow : public BWindow {
 public:
@@ -67,7 +67,7 @@ ComposerWindow::ComposerWindow(BWindow* owner,std::shared_ptr<Store> store,Draft
     if (!fDraft.id) fDraft.id=fStore->saveDraft(fDraft);
     fSession=std::make_unique<ComposerSession>(*fStore,fDraft.id); fDraft=std::move(fSession->snapshot);
     fPreviewKey=newMessageId();
-    auto* bar=new BMenuBar("compose menu"); auto* file=new BMenu("Message");
+    auto* bar=new BMenuBar("compose menu"); fMenuBar=bar; auto* file=new BMenu("Message");
     file->AddItem(new BMenuItem("Send",new BMessage(kSend),B_ENTER,B_COMMAND_KEY));
     file->AddItem(new BMenuItem("Save draft",new BMessage(kSave),'S'));
     file->AddItem(new BMenuItem("Preview message",new BMessage(kPreviewRefresh),'P'));
@@ -94,31 +94,39 @@ ComposerWindow::ComposerWindow(BWindow* owner,std::shared_ptr<Store> store,Draft
     auto field=[&](const char* name,const char* label,const std::string& value) { auto* f=new BTextControl(name,label,value.c_str(),new BMessage(kChanged)); f->SetModificationMessage(new BMessage(kChanged)); f->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED,B_SIZE_UNSET)); return f; };
     fTo=field("compose to","To:",fDraft.to); fCc=field("compose cc","Cc:",fDraft.cc); fBcc=field("compose bcc","Bcc:",fDraft.bcc); fSubject=field("compose subject","Subject:",fDraft.subject);
     for (auto* field:{fTo,fCc,fBcc,fSubject}) { field->TextView()->SetStylable(true); ApplyEmojiFonts(*field->TextView()); }
-    fEditor=new DraftEditor; fEditor->Load(fDraft); auto* scroll=new BScrollView("compose scroll",fEditor,0,false,true);
+    fEditor=new DraftEditor; fEditor->Load(fDraft); auto* scroll=new BScrollView("compose scroll",fEditor,0,false,true); fEditorScroll=scroll;
     scroll->SetExplicitMinSize(BSize(500,240));
     fFiles=new AttachmentListView("compose attachments",[this](int32 index)->const Attachment* {
         return fEditor->AttachmentAt(index);
     },true);
     fFiles->SetSelectionMessage(new BMessage(kFileSelected)); fFiles->SetInvocationMessage(new BMessage(kPreview));
-    auto* files=new BScrollView("compose attachment scroll",fFiles,0,false,true);
+    auto* files=new BScrollView("compose attachment scroll",fFiles,0,false,true); fFilesScroll=files;
     files->SetExplicitMinSize(BSize(150,45)); files->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED,75));
     fStatus=new BStringView("compose status","Draft saved on this computer"); fStatus->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED,B_SIZE_UNSET));
     fPreview=new BButton("compose preview","Preview image",new BMessage(kPreview));
     fRemove=new BButton("remove attachment","Remove attachment",new BMessage(kRemove));
     fInline=new BButton("inline attachment","Toggle inline image",new BMessage(kInline));
     fPreview->SetEnabled(false); fRemove->SetEnabled(false); fInline->SetEnabled(false);
+    // Rows of their own, so the touch layout can put them away.
+    auto* buttons=new BGroupView("compose buttons",B_HORIZONTAL); fButtonRow=buttons;
+    BLayoutBuilder::Group<>(buttons).Add(new BButton("Send",new BMessage(kSend))).Add(new BButton("Attach…",new BMessage(kAttach)))
+        .Add(new BButton("Preview message",new BMessage(kPreviewRefresh)))
+        .AddGlue().Add(new BButton("Bold",new BMessage(kBold))).Add(new BButton("Italic",new BMessage(kItalic))).Add(new BButton("Link…",new BMessage(kLink)));
+    auto* fileButtons=new BGroupView("compose attachment buttons",B_HORIZONTAL); fFileButtonRow=fileButtons;
+    BLayoutBuilder::Group<>(fileButtons).Add(fPreview).Add(fRemove).Add(fInline).AddGlue();
+    auto* status=new BGroupView("compose status row",B_HORIZONTAL); fStatusRow=status;
+    BLayoutBuilder::Group<>(status).Add(fStatus,1).Add(new BButton("review drafts","Review saved versions…",new BMessage(kDraftReview)));
     BLayoutBuilder::Group<>(this,B_VERTICAL,0).Add(bar)
         .AddGroup(B_VERTICAL).SetInsets(12,8,12,8).Add(fFrom).Add(fTo).Add(fCc).Add(fBcc).Add(fSubject)
-            .AddGroup(B_HORIZONTAL).Add(new BButton("Send",new BMessage(kSend))).Add(new BButton("Attach…",new BMessage(kAttach)))
-                .Add(new BButton("Preview message",new BMessage(kPreviewRefresh)))
-                .AddGlue().Add(new BButton("Bold",new BMessage(kBold))).Add(new BButton("Italic",new BMessage(kItalic))).Add(new BButton("Link…",new BMessage(kLink))).End()
+            .Add(buttons)
             .Add(scroll,1).Add(files)
-            .AddGroup(B_HORIZONTAL).Add(fPreview).Add(fRemove).Add(fInline).AddGlue().End()
-            .AddGroup(B_HORIZONTAL).Add(fStatus,1).Add(new BButton("review drafts","Review saved versions…",new BMessage(kDraftReview))).End().End();
+            .Add(fileButtons)
+            .Add(status).End();
     RefreshFiles(); if (!fDraft.subject.empty()) SetTitle(fDraft.subject.c_str());
     BMessage tick(kSave); fTimer=std::make_unique<BMessageRunner>(BMessenger(this),&tick,2000000);
     fTo->MakeFocus();
     Save();
+    BMobileKit::PrepareWindow(this,[this](bool mobile) { SetMobileView(mobile); });
 }
 ComposerWindow::~ComposerWindow() { fSession.reset(); clear(fFiles); fOwner.SendMessage(kDraftChanged); }
 void ComposerWindow::Error(const std::string& text) { (new BAlert("Mail",text.c_str(),"OK",nullptr,nullptr,B_WIDTH_AS_USUAL,B_WARNING_ALERT))->Go(); }
@@ -207,6 +215,7 @@ void ComposerWindow::ReceiveAttachment(BMessage* message)
 void ComposerWindow::MessageReceived(BMessage* message)
 {
     try {
+        if (MobileMessageReceived(message)) return;
         switch (message->what) {
             case kComposeActivate: Activate(); break;
             case kChanged:
@@ -274,6 +283,7 @@ void ComposerWindow::MessageReceived(BMessage* message)
             }
             default: BWindow::MessageReceived(message);
         }
+        SyncMobile();
     } catch (const std::exception& error) { fStatus->SetText(error.what()); if (message->what!=kSave) Error(error.what()); }
 }
 void ComposerWindow::MenusBeginning()

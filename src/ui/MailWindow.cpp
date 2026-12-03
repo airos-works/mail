@@ -1,4 +1,5 @@
 #include "MailWindow.h"
+#include "MailWindowPrivate.h"
 #include "SnoozeWindow.h"
 #include "ReminderWindow.h"
 #include "mail/Snooze.h"
@@ -17,6 +18,7 @@
 #include "mail/Outbox.h"
 #include "mail/Mime.h"
 #include "mail/Sync.h"
+#include <MobileKit.h>
 #include <Alert.h>
 #include <Application.h>
 #include <Bitmap.h>
@@ -57,18 +59,6 @@
 
 namespace mail::ui {
 namespace {
-enum : uint32 {
-    kImport='mimp', kImported='mimD', kView='mviw', kSelect='msel', kSearch='msch',
-    kArchive='marc', kTrash='mtrs', kInbox='minb', kRead='mred', kUnread='munr',
-    kStar='mstr', kSnooze='msnz',kQuickSnooze='ms1h', kWake='mwak', kTick='mtik', kTag='mtag',
-    kSaveSmart='msmt', kSaveFilter='mflt', kEditDone='medt', kSaveAttachment='matt', kAttachmentSaved='masv',
-    kAccounts='macc', kCheckMail='mchk', kSyncProgress='msyp', kSyncDone='msyd',kDraftTick='mdtk',
-    kCompose='mnew',kReply='mrpl',kReplyAll='mrpa',kForward='mfwd',kOutbox='mout',kSendDone='msdd',
-    kAttachmentSelected='masl',kPreviewAttachment='mapr',kManageRules='mmrl',kManageSmart='mmsf',kManageTags='mmtg',kRemoveTag='mrtg',kFormatted='mfmt',
-    kToggleRead='mtrd',kPlainText='mplt',kMarkShownRead='mrdt',kMakeDefault='mdef',
-    kDeleteForever='mdel',kEmptyTrash='memt',
-    kProtonSync='mpsy',kProtonProblem='mppr',kProtonChanged='mpch'
-};
 Timestamp now() { return static_cast<Timestamp>(std::time(nullptr)); }
 void clear(BListView* list) { while (auto* item=list->RemoveItem(int32(0))) delete item; }
 std::string date(Timestamp time)
@@ -76,7 +66,12 @@ std::string date(Timestamp time)
     std::time_t value=static_cast<std::time_t>(time); std::tm tm{}; localtime_r(&value,&tm);
     char text[80]; std::strftime(text,sizeof(text),"%d %b %Y, %H:%M",&tm); return text;
 }
-// Today's mail shows its time, this week's its weekday, older mail its date.
+float baseline(BRect frame,const BFont& font)
+{
+    font_height height; font.GetHeight(&height);
+    return std::floor(frame.top+(frame.Height()-(height.ascent+height.descent))/2+height.ascent);
+}
+}
 std::string shortDate(Timestamp time)
 {
     std::time_t value=static_cast<std::time_t>(time),current=std::time(nullptr); std::tm tm{},today{};
@@ -93,7 +88,6 @@ std::string singleLine(std::string s)
     for (char& c : s) if (c=='\r' || c=='\n' || c=='\t') c=' ';
     return s;
 }
-// The display name of an address such as "Ann Example <ann@example.test>".
 std::string senderName(const std::string& sender)
 {
     auto open=sender.find('<');
@@ -102,125 +96,98 @@ std::string senderName(const std::string& sender)
     while (!name.empty() && (name.front()==' ' || name.front()=='"')) name.erase(0,1);
     return name.empty()?sender:name;
 }
-float baseline(BRect frame,const BFont& font)
-{
-    font_height height; font.GetHeight(&height);
-    return std::floor(frame.top+(frame.Height()-(height.ascent+height.descent))/2+height.ascent);
-}
-}
 
-// A mailbox, account or section in the sidebar. Its text stays the plain
-// mailbox name; the icon and unread count are drawn beside it.
-class MailboxItem : public BStringItem {
-public:
-    MailboxItem(const char* text,const char* icon,int32 view,uint32 level=0,bool header=false)
-        :BStringItem(text,level),fIcon(icon),fView(view),fHeader(header) {}
-    void Update(BView* owner,const BFont* font) override
-    {
-        BStringItem::Update(owner,font);
-        font_height height; font->GetHeight(&height);
-        SetHeight(std::ceil(std::max(height.ascent+height.descent+height.leading,IconSize())+(fHeader?10:6)));
+void MailboxItem::Update(BView* owner,const BFont* font)
+{
+    BStringItem::Update(owner,font);
+    font_height height; font->GetHeight(&height);
+    SetHeight(std::ceil(std::max(height.ascent+height.descent+height.leading,IconSize())+(fHeader?10:6)));
+}
+void MailboxItem::DrawItem(BView* owner,BRect bounds,bool)
+{
+    bool selected=IsSelected() && !fHeader;
+    auto background=ui_color(selected?B_LIST_SELECTED_BACKGROUND_COLOR:B_LIST_BACKGROUND_COLOR);
+    auto text=ui_color(selected?B_LIST_SELECTED_ITEM_TEXT_COLOR:B_LIST_ITEM_TEXT_COLOR);
+    owner->SetHighColor(background); owner->FillRect(bounds); owner->SetLowColor(background);
+    BFont font; owner->GetFont(&font); BFont label=font;
+    float x=bounds.left+4;
+    if (fHeader) {
+        label.SetFace(B_BOLD_FACE); label.SetSize(font.Size()*0.85f);
+        owner->SetHighColor(tint_color(text,B_LIGHTEN_1_TINT));
+        DrawEmojiText(*owner,Text(),label,BPoint(x,bounds.bottom-5),bounds.Width()-8);
+        return;
     }
-    void DrawItem(BView* owner,BRect bounds,bool) override
-    {
-        bool selected=IsSelected() && !fHeader;
-        auto background=ui_color(selected?B_LIST_SELECTED_BACKGROUND_COLOR:B_LIST_BACKGROUND_COLOR);
-        auto text=ui_color(selected?B_LIST_SELECTED_ITEM_TEXT_COLOR:B_LIST_ITEM_TEXT_COLOR);
-        owner->SetHighColor(background); owner->FillRect(bounds); owner->SetLowColor(background);
-        BFont font; owner->GetFont(&font); BFont label=font;
-        float x=bounds.left+4;
-        if (fHeader) {
-            label.SetFace(B_BOLD_FACE); label.SetSize(font.Size()*0.85f);
-            owner->SetHighColor(tint_color(text,B_LIGHTEN_1_TINT));
-            DrawEmojiText(*owner,Text(),label,BPoint(x,bounds.bottom-5),bounds.Width()-8);
-            return;
-        }
-        if (auto* icon=fIcon?MailIcon(fIcon):nullptr) {
-            owner->SetDrawingMode(B_OP_ALPHA);
-            owner->DrawBitmap(icon,BPoint(x,std::floor(bounds.top+(bounds.Height()-icon->Bounds().Height())/2)));
-            owner->SetDrawingMode(B_OP_COPY);
-            x+=icon->Bounds().Width()+6;
-        }
-        float right=bounds.right-6;
-        if (fCount) {
-            BFont bold=font; bold.SetFace(B_BOLD_FACE);
-            auto count=std::to_string(fCount); float width=bold.StringWidth(count.c_str());
-            owner->SetHighColor(selected?text:ui_color(B_CONTROL_HIGHLIGHT_COLOR)); owner->SetFont(&bold);
-            owner->DrawString(count.c_str(),BPoint(right-width,baseline(bounds,bold)));
-            owner->SetFont(&font); right-=width+8;
-            label.SetFace(B_BOLD_FACE);
-        }
-        owner->SetHighColor(text);
-        DrawEmojiText(*owner,singleLine(Text()),label,BPoint(x,baseline(bounds,label)),right-x);
+    if (auto* icon=fIcon?MailIcon(fIcon):nullptr) {
+        owner->SetDrawingMode(B_OP_ALPHA);
+        owner->DrawBitmap(icon,BPoint(x,std::floor(bounds.top+(bounds.Height()-icon->Bounds().Height())/2)));
+        owner->SetDrawingMode(B_OP_COPY);
+        x+=icon->Bounds().Width()+6;
     }
-    void SetCount(std::size_t count) { fCount=count; }
-    std::size_t Count() const { return fCount; }
-    int32 View() const { return fView; }
-    bool Header() const { return fHeader; }
-private:
-    const char* fIcon;
-    int32 fView;
-    bool fHeader;
-    std::size_t fCount=0;
-};
+    float right=bounds.right-6;
+    if (fCount) {
+        BFont bold=font; bold.SetFace(B_BOLD_FACE);
+        auto count=std::to_string(fCount); float width=bold.StringWidth(count.c_str());
+        owner->SetHighColor(selected?text:ui_color(B_CONTROL_HIGHLIGHT_COLOR)); owner->SetFont(&bold);
+        owner->DrawString(count.c_str(),BPoint(right-width,baseline(bounds,bold)));
+        owner->SetFont(&font); right-=width+8;
+        label.SetFace(B_BOLD_FACE);
+    }
+    owner->SetHighColor(text);
+    DrawEmojiText(*owner,singleLine(Text()),label,BPoint(x,baseline(bounds,label)),right-x);
+}
+void ConversationItem::Update(BView* owner,const BFont* font)
+{
+    BListItem::Update(owner,font);
+    font_height height; font->GetHeight(&height);
+    SetHeight(std::ceil((height.ascent+height.descent+height.leading)*3+font->Size()*1.1f)); SetWidth(200);
+}
+void ConversationItem::DrawItem(BView* owner,BRect frame,bool)
+{
+    auto background=ui_color(IsSelected()?B_LIST_SELECTED_BACKGROUND_COLOR:B_LIST_BACKGROUND_COLOR);
+    auto foreground=ui_color(IsSelected()?B_LIST_SELECTED_ITEM_TEXT_COLOR:B_LIST_ITEM_TEXT_COLOR);
+    auto muted=IsSelected()?foreground:tint_color(foreground,foreground.IsLight()?B_DARKEN_2_TINT:B_LIGHTEN_1_TINT);
+    owner->SetHighColor(background); owner->FillRect(frame); owner->SetLowColor(background);
+    BFont plain; owner->GetFont(&plain); BFont strong=plain; strong.SetFace(B_BOLD_FACE);
+    font_height height; plain.GetHeight(&height);
+    float line=height.ascent+height.descent+height.leading;
+    float left=frame.left+plain.Size()*1.4f,right=frame.right-plain.Size()*0.7f;
+    float y=frame.top+plain.Size()*0.55f+height.ascent;
+    bool unread=conversation.unread>0;
+    if (unread) {
+        // An unread marker in the margin, as in most mail readers.
+        float radius=std::max(2.5f,plain.Size()*0.25f);
+        owner->SetHighColor(IsSelected()?foreground:ui_color(B_CONTROL_HIGHLIGHT_COLOR));
+        owner->FillEllipse(BPoint(frame.left+plain.Size()*0.7f,y-height.ascent/2+1),radius,radius);
+    }
+    auto when=shortDate(conversation.latest); float whenWidth=plain.StringWidth(when.c_str());
+    owner->SetHighColor(unread?foreground:muted); owner->SetFont(unread?&strong:&plain);
+    owner->DrawString(when.c_str(),BPoint(right-whenWidth,y)); owner->SetFont(&plain);
+    std::string sender=conversation.id<0?"Draft":senderName(conversation.sender);
+    if (conversation.count>1) sender+="  ("+std::to_string(conversation.count)+")";
+    owner->SetHighColor(conversation.id<0?ui_color(B_FAILURE_COLOR):foreground);
+    DrawEmojiText(*owner,singleLine(sender),unread?strong:plain,BPoint(left,y),right-left-whenWidth-10);
+    y+=line;
+    // Small markers to the right of the subject.
+    float markers=right;
+    auto marker=[&](const char* name) {
+        if (auto* icon=MailIcon(name)) {
+            markers-=icon->Bounds().Width()+1;
+            owner->SetDrawingMode(B_OP_ALPHA); owner->DrawBitmap(icon,BPoint(markers,y-height.ascent-1)); owner->SetDrawingMode(B_OP_COPY);
+            markers-=3;
+        }
+    };
+    if (conversation.starred) marker("star");
+    if (conversation.attachments) marker("attachment");
+    owner->SetHighColor(foreground);
+    DrawEmojiText(*owner,singleLine(conversation.subject.empty()?"(No subject)":conversation.subject),unread?strong:plain,BPoint(left,y),markers-left-4);
+    y+=line;
+    owner->SetHighColor(muted);
+    DrawEmojiText(*owner,singleLine(conversation.preview),plain,BPoint(left,y),right-left);
+    owner->SetHighColor(tint_color(ui_color(B_LIST_BACKGROUND_COLOR),B_DARKEN_1_TINT));
+    owner->StrokeLine(BPoint(frame.left,frame.bottom),BPoint(frame.right,frame.bottom));
+    owner->SetFont(&plain);
+}
 namespace {
-class ConversationItem : public BListItem {
-public:
-    explicit ConversationItem(Conversation value) : conversation(std::move(value)) {}
-    void Update(BView* owner,const BFont* font) override
-    {
-        BListItem::Update(owner,font);
-        font_height height; font->GetHeight(&height);
-        SetHeight(std::ceil((height.ascent+height.descent+height.leading)*3+font->Size()*1.1f)); SetWidth(200);
-    }
-    void DrawItem(BView* owner,BRect frame,bool) override
-    {
-        auto background=ui_color(IsSelected()?B_LIST_SELECTED_BACKGROUND_COLOR:B_LIST_BACKGROUND_COLOR);
-        auto foreground=ui_color(IsSelected()?B_LIST_SELECTED_ITEM_TEXT_COLOR:B_LIST_ITEM_TEXT_COLOR);
-        auto muted=IsSelected()?foreground:tint_color(foreground,foreground.IsLight()?B_DARKEN_2_TINT:B_LIGHTEN_1_TINT);
-        owner->SetHighColor(background); owner->FillRect(frame); owner->SetLowColor(background);
-        BFont plain; owner->GetFont(&plain); BFont strong=plain; strong.SetFace(B_BOLD_FACE);
-        font_height height; plain.GetHeight(&height);
-        float line=height.ascent+height.descent+height.leading;
-        float left=frame.left+plain.Size()*1.4f,right=frame.right-plain.Size()*0.7f;
-        float y=frame.top+plain.Size()*0.55f+height.ascent;
-        bool unread=conversation.unread>0;
-        if (unread) {
-            // An unread marker in the margin, as in most mail readers.
-            float radius=std::max(2.5f,plain.Size()*0.25f);
-            owner->SetHighColor(IsSelected()?foreground:ui_color(B_CONTROL_HIGHLIGHT_COLOR));
-            owner->FillEllipse(BPoint(frame.left+plain.Size()*0.7f,y-height.ascent/2+1),radius,radius);
-        }
-        auto when=shortDate(conversation.latest); float whenWidth=plain.StringWidth(when.c_str());
-        owner->SetHighColor(unread?foreground:muted); owner->SetFont(unread?&strong:&plain);
-        owner->DrawString(when.c_str(),BPoint(right-whenWidth,y)); owner->SetFont(&plain);
-        std::string sender=conversation.id<0?"Draft":senderName(conversation.sender);
-        if (conversation.count>1) sender+="  ("+std::to_string(conversation.count)+")";
-        owner->SetHighColor(conversation.id<0?ui_color(B_FAILURE_COLOR):foreground);
-        DrawEmojiText(*owner,singleLine(sender),unread?strong:plain,BPoint(left,y),right-left-whenWidth-10);
-        y+=line;
-        // Small markers to the right of the subject.
-        float markers=right;
-        auto marker=[&](const char* name) {
-            if (auto* icon=MailIcon(name)) {
-                markers-=icon->Bounds().Width()+1;
-                owner->SetDrawingMode(B_OP_ALPHA); owner->DrawBitmap(icon,BPoint(markers,y-height.ascent-1)); owner->SetDrawingMode(B_OP_COPY);
-                markers-=3;
-            }
-        };
-        if (conversation.starred) marker("star");
-        if (conversation.attachments) marker("attachment");
-        owner->SetHighColor(foreground);
-        DrawEmojiText(*owner,singleLine(conversation.subject.empty()?"(No subject)":conversation.subject),unread?strong:plain,BPoint(left,y),markers-left-4);
-        y+=line;
-        owner->SetHighColor(muted);
-        DrawEmojiText(*owner,singleLine(conversation.preview),plain,BPoint(left,y),right-left);
-        owner->SetHighColor(tint_color(ui_color(B_LIST_BACKGROUND_COLOR),B_DARKEN_1_TINT));
-        owner->StrokeLine(BPoint(frame.left,frame.bottom),BPoint(frame.right,frame.bottom));
-        owner->SetFont(&plain);
-    }
-    Conversation conversation;
-};
 // Delete moves the selected conversations to Trash, as in other mail readers;
 // in Trash it deletes them for good (see MailWindow::Apply).
 class ConversationListView : public BListView {
@@ -397,13 +364,17 @@ MailWindow::MailWindow(std::shared_ptr<Store> store,GoogleOptions google,std::st
     if (auto* icon=MailIcon("folder")) fMoveButton->SetIcon(icon);
     auto* toolbar=new BGroupView(B_HORIZONTAL,0);
     BuildToolbar(toolbar);
-    BLayoutBuilder::Group<>(this,B_VERTICAL,0)
+    // The desktop layout; air/OS Mobile shows a touch layout in its place
+    // (MailWindowMobile.cpp).
+    fDesktop=new BGroupView("desktop",B_VERTICAL,0);
+    BLayoutBuilder::Group<>(static_cast<BGroupView*>(fDesktop))
         .Add(menuBar)
         .Add(toolbar)
         .Add(new BSeparatorView(B_HORIZONTAL))
         .Add(fSplit,1)
         .Add(new BSeparatorView(B_HORIZONTAL))
         .AddGroup(B_HORIZONTAL).SetInsets(10,2,6,2).Add(fStatus,1).Add(fProgress).Add(fMoveButton).Add(fReminderButton).Add(fOutboxButton).End();
+    BLayoutBuilder::Group<>(this,B_VERTICAL,0).Add(fDesktop);
     fProgress->Hide(); fAttachmentBox->Hide();
     LoadSettings();
     BMessage tick(kTick);
@@ -412,6 +383,7 @@ MailWindow::MailWindow(std::shared_ptr<Store> store,GoogleOptions google,std::st
     BuildSidebar(); Refresh(); UpdateActions();
     PostMessage(kPollSnoozes);
     PostMessage(kCheckMail);
+    BMobileKit::PrepareWindow(this,[this](bool mobile) { SetMobileView(mobile); });
 }
 MailWindow::~MailWindow()
 {
@@ -475,7 +447,7 @@ void MailWindow::SaveSettings()
 {
     if (fDatabase.empty()) return;
     RememberExpansion();
-    BMessage settings; settings.AddRect("frame",Frame());
+    BMessage settings; settings.AddRect("frame",fMobile?fDesktopFrame:Frame());
     for (int32 i=0;i<3;++i) settings.AddFloat("split",fSplit->ItemWeight(i));
     for (const auto& key:fCollapsed) settings.AddString("collapsed",key.c_str());
     auto index=fSidebar->CurrentSelection();
@@ -568,6 +540,7 @@ void MailWindow::BuildSidebar()
     fSearch->SetText(fQuery.text.c_str());
     fSidebar->Select(fSidebar->IndexOf(selection));
     UpdateCounts();
+    if (fMobile) RefreshMobileMailboxes();
 }
 void MailWindow::UpdateCounts()
 {
@@ -651,6 +624,7 @@ void MailWindow::Refresh()
     if (!fSyncing && !fImporting && fSyncError.empty() && !*fStatus->Text() && rows.empty() && fStore->accounts().size()<2)
         fStatus->SetText("Add an account with File → Accounts, or import saved messages with File → Import mail.");
     UpdateCounts(); UpdateActions();
+    if (fMobile) { RefreshMobileMailboxes(); RefreshMobileList(); }
 }
 void MailWindow::UpdateActions()
 {
@@ -1132,6 +1106,7 @@ void MailWindow::RefreshOutbox()
 void MailWindow::MessageReceived(BMessage* message)
 {
     try {
+        if (MobileMessageReceived(message)) { SyncMobile(); return; }
         switch (message->what) {
             case kCompose: case kReply: case kReplyAll: case kForward: Compose(message->what); break;
             case kOpenDraft: {
@@ -1362,6 +1337,7 @@ void MailWindow::MessageReceived(BMessage* message)
             }
             default: BWindow::MessageReceived(message); break;
         }
+        SyncMobile();
     } catch (const std::exception& error) { Error(error.what()); }
 }
 }

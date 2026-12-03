@@ -35,8 +35,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
   # a static unwinder. Use the same shared unwinder as Haiku's libstdc++ so
   # exceptions can cross library boundaries and reach catch handlers.
   target_link_libraries(mail_core PUBLIC gcc_s network)
-  add_library(mail_ui src/ui/MailWindow.cpp src/ui/SnoozeWindow.cpp src/ui/ReminderWindow.cpp src/ui/AccountWindow.cpp src/ui/Credentials.cpp src/ui/ComposerWindow.cpp src/ui/DraftEditor.cpp src/ui/InlineImages.cpp src/ui/PreviewTransfer.cpp src/ui/OutboxWindow.cpp src/ui/MoveWindow.cpp src/ui/OrganizationWindow.cpp src/ui/Emoji.cpp src/ui/AttachmentViews.cpp)
+  add_library(mail_ui src/ui/MailWindow.cpp src/ui/MailWindowMobile.cpp src/ui/SnoozeWindow.cpp src/ui/ReminderWindow.cpp src/ui/AccountWindow.cpp src/ui/AccountWindowMobile.cpp src/ui/Credentials.cpp src/ui/ComposerWindow.cpp src/ui/ComposerWindowMobile.cpp src/ui/DraftEditor.cpp src/ui/InlineImages.cpp src/ui/PreviewTransfer.cpp src/ui/OutboxWindow.cpp src/ui/MoveWindow.cpp src/ui/OrganizationWindow.cpp src/ui/Emoji.cpp src/ui/AttachmentViews.cpp)
   target_include_directories(mail_ui PUBLIC src/ui)
+  # Mobile Kit (header only), for the touch layout under air/OS Mobile.
+  target_include_directories(mail_ui SYSTEM PUBLIC third_party/mobile-kit)
   target_sources(mail_ui PRIVATE src/ui/DraftWindow.cpp)
   target_sources(mail_ui PRIVATE src/ui/GraphemeEditing.cpp)
   target_sources(mail_ui PRIVATE src/ui/RepairWindow.cpp)

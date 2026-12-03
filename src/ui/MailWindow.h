@@ -24,6 +24,7 @@ class BView;
 namespace mail::ui {
 class ReaderView;
 class MailboxItem;
+struct MobileUI;
 class MailWindow : public BWindow {
 public:
     // Without a Proton engine the window makes Mail's own (see MakeProtonEngine).
@@ -31,7 +32,19 @@ public:
     ~MailWindow() override;
     void MessageReceived(BMessage*) override;
     bool QuitRequested() override;
+    void FrameResized(float width,float height) override;
 private:
+    // The touch layout under air/OS Mobile (MailWindowMobile.cpp).
+    void SetMobileView(bool mobile);
+    void BuildMobile();
+    void LayoutMobile(bool force=false);
+    void ShowMobileLevel(int level);
+    void RefreshMobileMailboxes();
+    void RefreshMobileList();
+    void SyncMobile();
+    bool MobileMessageReceived(BMessage*);
+    void OpenMobileSheet(uint32 what);
+    void SelectMobileConversation(Id id);
     void BuildToolbar(BView* toolbar);
     void BuildSidebar();
     void RememberExpansion();
@@ -128,5 +141,9 @@ private:
     Id fShownThread = 0;
     std::string fShownSignature;
     std::set<std::string> fCollapsed;
+    BView* fDesktop = nullptr;
+    std::unique_ptr<MobileUI> fMobileUI;
+    bool fMobile = false;
+    BRect fDesktopFrame;
 };
 }

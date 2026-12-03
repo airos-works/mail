@@ -16,16 +16,32 @@ class BButton;
 class BStringView;
 class BTextView;
 class BFilePanel;
+class BGroupView;
+class BScrollView;
+class BLayoutItem;
+namespace BMobileKit {
+class MetalBar;
+class MetalButton;
+class TableView;
+class TitleView;
+}
 namespace mail::ui {
 constexpr uint32 kAccountsChanged='macC';
 constexpr uint32 kAccountsClosed='macX';
+class AccountForm;
 class AccountWindow : public BWindow {
 public:
     AccountWindow(BWindow* owner,std::shared_ptr<Store> store,GoogleOptions google={},std::shared_ptr<ProtonEngine> proton={});
     ~AccountWindow() override;
     void MessageReceived(BMessage*) override;
     bool QuitRequested() override;
+    void FrameResized(float width,float height) override;
 private:
+    // The touch layout (AccountWindowMobile.cpp).
+    void SetMobileView(bool mobile);
+    void LayoutMobile(bool force=false);
+    void SyncMobile();
+    bool MobileMessageReceived(BMessage*);
     struct ServerFields {
         BTextControl *host,*port,*username,*password,*certificate;
         BMenuField* security;
@@ -96,5 +112,17 @@ private:
     std::string fProtonUser; // Signed in; its account is saved once the engine has connected it.
     std::thread fProtonWorker;
     std::atomic<bool> fCancelProton{false};
+    BGroupView *fBody=nullptr,*fListColumn=nullptr,*fButtonRow=nullptr;
+    AccountForm* fForm=nullptr;
+    BScrollView* fFormScroll=nullptr;
+    BLayoutItem* fFormGlue=nullptr;  // under the scrolling form
+    BMobileKit::MetalBar* fMobileTop=nullptr;
+    BMobileKit::MetalButton *fMobileBack=nullptr,*fMobileDone=nullptr,*fMobileEdit=nullptr,*fMobileSave=nullptr;
+    BMobileKit::TitleView* fMobileTitle=nullptr;
+    BMobileKit::TableView* fMobileList=nullptr;
+    BScrollView* fMobileListScroll=nullptr;
+    std::string fMobileRows;      // what the touch list shows, to rebuild it only on change
+    int fMobileLevel=0;           // a phone's page: 0 the accounts, 1 an account
+    bool fMobile=false,fMobileTablet=false;
 };
 }

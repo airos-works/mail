@@ -1,4 +1,5 @@
 #include "AccountWindow.h"
+#include "AccountWindowPrivate.h"
 #include "Credentials.h"
 #include "mail/Sync.h"
 #include "mail/Certificates.h"
@@ -15,6 +16,7 @@
 #include <GroupView.h>
 #include <LayoutBuilder.h>
 #include <ListView.h>
+#include <MobileKit.h>
 #include <MenuField.h>
 #include <MenuItem.h>
 #include <Path.h>
@@ -31,9 +33,6 @@
 
 namespace mail::ui {
 namespace {
-enum : uint32 { kSelect='acSl',kNew='acNw',kSave='acSv',kRemove='acRm',kProvider='acPr',kGoogle='acGo',kGoogleDone='acGd',kRevoke='acRv',
-    kSecurity='acSc',kChooseCertificate='acCc',kCertificateChosen='acCh',kFetchCertificate='acFc',kCertificateFetched='acFd',
-    kProton='acPn',kProtonCancel='acPc',kProtonSignOut='acPo',kProtonLogin='acPl',kProtonState='acPs' };
 // Account types in the provider menu, in its order.
 enum { kImapType,kPopType,kBridgeType,kGoogleType,kProtonType };
 // What a Proton sign-in waits for: nothing, the engine, an authenticator
@@ -182,20 +181,26 @@ AccountWindow::AccountWindow(BWindow* owner,std::shared_ptr<Store> store,GoogleO
     fHint->SetExplicitMinSize(BSize(100,B_SIZE_UNSET)); fHint->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED,B_SIZE_UNSET));
     fSave=new BButton("Save account",new BMessage(kSave));
     fAdd=new BButton("Add",new BMessage(kNew)); fRemove=new BButton("Remove…",new BMessage(kRemove));
+    // Named groups, so the touch layout (AccountWindowMobile.cpp) can
+    // rearrange them.
+    fListColumn=new BGroupView("account list column",B_VERTICAL,B_USE_SMALL_SPACING);
+    BLayoutBuilder::Group<>(fListColumn).Add(scroll,1).AddGroup(B_HORIZONTAL,B_USE_SMALL_SPACING)
+        .Add(fAdd).Add(fRemove).AddGlue().End();
+    fForm=new AccountForm();
+    BLayoutBuilder::Group<>(fForm)
+        .AddGrid(B_USE_DEFAULT_SPACING,B_USE_SMALL_SPACING)
+            .AddMenuField(fProvider,0,0).AddTextControl(fName,0,1).AddTextControl(fEmail,0,2).Add(fUnified,1,3)
+            .SetColumnWeight(1,1).End()
+        .Add(fProviderCards);
+    fBody=new BGroupView("account body",B_HORIZONTAL);
+    fBody->GroupLayout()->AddView(fListColumn,0); fBody->GroupLayout()->AddView(fForm,3);
+    fButtonRow=new BGroupView("account buttons",B_HORIZONTAL);
+    BLayoutBuilder::Group<>(fButtonRow).AddGlue().Add(new BButton("Done",new BMessage(B_QUIT_REQUESTED))).Add(fSave);
     BLayoutBuilder::Group<>(this,B_VERTICAL).SetInsets(B_USE_WINDOW_INSETS)
-        .AddGroup(B_HORIZONTAL)
-            .AddGroup(B_VERTICAL,B_USE_SMALL_SPACING,0).Add(scroll,1).AddGroup(B_HORIZONTAL,B_USE_SMALL_SPACING)
-                .Add(fAdd).Add(fRemove).AddGlue().End().End()
-            .AddGroup(B_VERTICAL,B_USE_DEFAULT_SPACING,3)
-                .AddGrid(B_USE_DEFAULT_SPACING,B_USE_SMALL_SPACING)
-                    .AddMenuField(fProvider,0,0).AddTextControl(fName,0,1).AddTextControl(fEmail,0,2).Add(fUnified,1,3)
-                    .SetColumnWeight(1,1).End()
-                .Add(fProviderCards).End()
-        .End()
-        .Add(fNote).Add(fHint)
-        .AddGroup(B_HORIZONTAL).AddGlue().Add(new BButton("Done",new BMessage(B_QUIT_REQUESTED))).Add(fSave).End();
+        .Add(fBody).Add(fNote).Add(fHint).Add(fButtonRow);
     SetDefaultButton(fSave); CenterIn(owner->Frame()); Reload();
     if (fAccounts.empty()) Load({}); else fList->Select(0);
+    BMobileKit::PrepareWindow(this,[this](bool mobile) { SetMobileView(mobile); });
 }
 AccountWindow::~AccountWindow()
 {
@@ -671,6 +676,7 @@ void AccountWindow::Save()
 }
 void AccountWindow::MessageReceived(BMessage* message)
 {
+    if (MobileMessageReceived(message)) return;
     try {
         // During a sign-in the account being made or edited stays put.
         bool signingIn=fGoogleBusy || fProtonStep!=kProtonIdle;
@@ -734,5 +740,6 @@ void AccountWindow::MessageReceived(BMessage* message)
             default: BWindow::MessageReceived(message);
         }
     } catch (const std::exception& error) { (new BAlert("Mail accounts",error.what(),"OK",nullptr,nullptr,B_WIDTH_AS_USUAL,B_WARNING_ALERT))->Go(); }
+    SyncMobile();
 }
 }

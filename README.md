@@ -17,6 +17,9 @@ detailed test history and future enhancements.
 
 - Native resizable three-pane inbox, keyboard menu shortcuts, system colors,
   multi-selection, and standard file panels.
+- A touch layout for air/OS Mobile: mailboxes, message list and conversation
+  on a phone, a split view on a tablet, a full-screen composer and
+  table-style account pages. See [Mail on air/OS Mobile](docs/mobile.md).
 - Add/edit/remove IMAP, POP3, and local Proton Mail Bridge account settings.
   Passwords are stored through Haiku's BKeyStore; TLS and STARTTLS connections
   verify server certificates.

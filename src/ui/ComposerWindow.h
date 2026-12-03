@@ -12,6 +12,9 @@ class BFilePanel;
 class BMessageRunner;
 class BButton;
 class BMenuItem;
+class BMenuBar;
+class BScrollView;
+namespace BMobileKit { class MetalBar; class MetalButton; class SegmentedControl; class TitleView; }
 namespace mail::ui {
 constexpr uint32 kDraftChanged='mdch',kSendQueued='msnd',kComposeActivate='mcac';
 class DraftEditor;
@@ -23,7 +26,13 @@ public:
     bool QuitRequested() override;
     void MessageReceived(BMessage*) override;
     void MenusBeginning() override;
+    void FrameResized(float width,float height) override;
 private:
+    // The touch layout under air/OS Mobile (ComposerWindowMobile.cpp).
+    void SetMobileView(bool mobile);
+    void LayoutMobile(bool force=false);
+    void SyncMobile();
+    bool MobileMessageReceived(BMessage*);
     void Save();
     void Attach(BMessage*);
     void ReceiveAttachment(BMessage*);
@@ -47,5 +56,15 @@ private:
     std::map<std::string,PendingDrop> fPendingDrops;
     bool fDirty=false,fCommitted=false;
     uint64 fSavedEditorChanges=0;
+    // The desktop's rows, hidden in the touch layout.
+    BMenuBar* fMenuBar=nullptr;
+    BView *fButtonRow=nullptr,*fFileButtonRow=nullptr,*fStatusRow=nullptr;
+    BScrollView *fEditorScroll=nullptr,*fFilesScroll=nullptr;
+    BMobileKit::MetalBar *fMobileTop=nullptr,*fMobileBottom=nullptr;
+    BMobileKit::TitleView* fMobileTitle=nullptr;
+    BMobileKit::MetalButton *fMobileAttach=nullptr,*fMobileMore=nullptr;
+    BMobileKit::SegmentedControl* fMobileFormat=nullptr;
+    BMessenger fMobileSheet;
+    bool fMobile=false,fMobileTablet=false,fMobileBcc=false;
 };
 }

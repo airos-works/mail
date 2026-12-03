@@ -1,5 +1,7 @@
 resource app_signature "application/x-vnd.air-Mail";
 resource app_flags B_SINGLE_LAUNCH;
+// A touch layout for air/OS Mobile (docs/mobile.md).
+resource(1, "Mobile Kit") #'MOBV' $"01";
 // Messages and mailto links Mail can open. Use Mail → Make Mail the default
 // email application (or FileTypes) to prefer it over Haiku's Mail.
 resource file_types message {
