@@ -138,7 +138,7 @@ void migrate(const std::filesystem::path& directory)
     auto path=(directory/"schema15.db").string(); Id id=0,accountId=0;
     { Store store(path); auto a=account(store,"old",Provider::Local); accountId=a.id; id=store.ingest(mail(a.id,"old","trash")); }
     sqlite3* db=nullptr; expect(sqlite3_open(path.c_str(),&db)==SQLITE_OK,"open schema fixture");
-    auto result=sqlite3_exec(db,"DROP TABLE deleted_messages; PRAGMA user_version=15",nullptr,nullptr,nullptr);
+    auto result=sqlite3_exec(db,"DROP TABLE deleted_messages; ALTER TABLE accounts DROP COLUMN max_message_mib; PRAGMA user_version=15",nullptr,nullptr,nullptr);
     sqlite3_close(db); expect(result==SQLITE_OK,"prepare schema-15 database");
     Store store(path);
     expect(count(store,accountId,"trash")==1 && store.message(id).subject=="Delete old","schema migration keeps existing Trash");

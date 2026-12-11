@@ -190,7 +190,7 @@ void migration(const std::string& path)
         Store store(path); auto a=account(store,"migration"); auto d=draft(store,a.id); dId=d.id; outId=store.enqueueDraft(d.id,1792542700);
     }
     sqlite3* db=nullptr; expect(sqlite3_open(path.c_str(),&db)==SQLITE_OK,"open schema fixture");
-    const auto rc=sqlite3_exec(db,"DROP TABLE gmail_draft_matches; DROP TABLE draft_editors; DROP TABLE gmail_drafts; ALTER TABLE drafts DROP COLUMN revision; PRAGMA user_version=11",nullptr,nullptr,nullptr); sqlite3_close(db);
+    const auto rc=sqlite3_exec(db,"DROP TABLE gmail_draft_matches; DROP TABLE draft_editors; DROP TABLE gmail_drafts; ALTER TABLE drafts DROP COLUMN revision; ALTER TABLE accounts DROP COLUMN max_message_mib; PRAGMA user_version=11",nullptr,nullptr,nullptr); sqlite3_close(db);
     expect(rc==SQLITE_OK,"restore a schema-11 draft and queued delivery");
     Store store(path); auto d=store.draft(dId);
     expect(d.revision==1 && d.attachments[0].data==std::string("a\0z",3),"schema-12 migration preserves binary draft data and initializes its version");
@@ -253,7 +253,7 @@ void reviewMigration(const std::string& path)
       auto claim=store.claimGmailDraft(state(store)); id=claim.id; raw=store.beginGmailDraftWrite(claim).attemptRaw;
       store.releaseGmailDraft(claim,"Uncertain schema-13 save"); }
     sqlite3* db=nullptr; expect(sqlite3_open(path.c_str(),&db)==SQLITE_OK,"open schema-13 fixture");
-    const auto rc=sqlite3_exec(db,"DROP TABLE gmail_draft_matches; PRAGMA user_version=13",nullptr,nullptr,nullptr); sqlite3_close(db);
+    const auto rc=sqlite3_exec(db,"DROP TABLE gmail_draft_matches; ALTER TABLE accounts DROP COLUMN max_message_mib; PRAGMA user_version=13",nullptr,nullptr,nullptr); sqlite3_close(db);
     expect(rc==SQLITE_OK,"restore schema-13 unresolved draft journal");
     Store store(path); auto saved=store.gmailDraftState(id);
     expect(saved.attempt=="create" && saved.attemptRaw==raw && saved.error=="Uncertain schema-13 save" && store.gmailDraftMatches(id).empty(),

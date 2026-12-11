@@ -1,11 +1,12 @@
 #pragma once
 #include "Model.h"
+#include <cstddef>
 #include <string_view>
 
 namespace mail {
 // Bounded parser for RFC 5322 messages and nested MIME multiparts.
 // HTML is retained for the isolated formatted reader; the main reader uses text.
-Message parseMessage(std::string_view raw);
+Message parseMessage(std::string_view raw, std::size_t maxBytes = 32u * 1024u * 1024u);
 std::string base64Encode(std::string_view bytes);
 std::string base64Decode(std::string_view text);
 std::string escapeHtml(std::string_view text);

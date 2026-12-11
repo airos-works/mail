@@ -77,6 +77,7 @@ private:
     void UpdateCertificateTip(ServerFields&);
     std::string TrustedCertificate(ServerFields&,const std::string& host,int port);
     int ProviderType() const;
+    int MessageLimitValue() const;
     std::shared_ptr<Store> fStore;
     BMessenger fOwner;
     std::vector<Account> fAccounts;
@@ -86,6 +87,7 @@ private:
     BMenuField *fProvider,*fSentMode;
     BTextControl* fSentFolder;
     BCheckBox *fUnified,*fSamePassword;
+    BTextControl* fMessageLimit;
     ServerFields fIncoming{},fOutgoing{};
     GoogleOptions fGoogle;
     BCardView* fProviderCards;
