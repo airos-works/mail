@@ -137,7 +137,8 @@ std::string encodeSyncedAccount(const SyncedAccount& input)
     require(settingsSyncable(a),"This account cannot be synced.");
     Json json{{"format",kFormat},{"id",a.credentialId},{"provider",providerNames().at(a.provider)},
         {"name",a.name},{"email",a.email},{"unified",a.unified},{"sent_mode",sentModeName(a.sentMode)},
-        {"sent_folder",a.sentFolder},{"incoming",endpoint(a.incoming)},{"outgoing",endpoint(a.outgoing)}};
+        {"sent_folder",a.sentFolder},{"max_message_mib",a.maxMessageMiB},
+        {"incoming",endpoint(a.incoming)},{"outgoing",endpoint(a.outgoing)}};
     if (synced.hasPasswords) json["passwords"]=Json{{"incoming",synced.incomingPassword},{"outgoing",synced.outgoingPassword}};
     if (synced.hasGoogle) {
         expiredTokens(synced.google);
@@ -169,6 +170,10 @@ SyncedAccount decodeSyncedAccount(const std::string& data)
         if (sent==sentModeName(mode)) { a.sentMode=mode; known=true; }
     require(known,"An account has an invalid Sent copy setting.");
     a.sentFolder=text(json,"sent_folder",1024);
+    if (auto item=json.find("max_message_mib"); item!=json.end()) {
+        require(item->is_number_integer(),"An account has an invalid message size limit.");
+        a.maxMessageMiB=static_cast<int>(item->get<long long>());
+    }
     a.incoming=readEndpoint(json,"incoming"); a.outgoing=readEndpoint(json,"outgoing");
     if (auto item=json.find("passwords"); item!=json.end()) {
         require(item->is_object(),"An account's passwords are damaged.");

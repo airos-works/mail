@@ -15,8 +15,6 @@
 
 namespace mail {
 namespace {
-constexpr std::size_t kMaxMessage = 32 * 1024 * 1024;
-constexpr std::size_t kMaxResponse = kMaxMessage + 1024 * 1024;
 using Clock = std::chrono::steady_clock;
 [[noreturn]] void protocol(const std::string& message) { throw NetworkError(NetworkFailure::Protocol, message); }
 void require(bool condition, const char* message) { if (!condition) throw std::invalid_argument(message); }
@@ -152,7 +150,6 @@ public:
     }
     std::string exact(std::size_t size)
     {
-        if (size > kMaxMessage) protocol("This message exceeds the current 32 MiB limit.");
         std::string out; out.reserve(size);
         while (out.size() < size) {
             if (buffer_.empty()) receive();
@@ -160,6 +157,14 @@ public:
             out.append(buffer_,0,count); buffer_.erase(0,count);
         }
         return out;
+    }
+    void discard(std::size_t size)
+    {
+        while (size) {
+            if (buffer_.empty()) receive();
+            auto count = std::min(buffer_.size(), size);
+            buffer_.erase(0,count); size -= count;
+        }
     }
 private:
     void check()
@@ -285,6 +290,7 @@ public:
     ImapProvider(const Account& account, const std::string& password, const std::atomic<bool>& cancelled)
         : connection_(account.incoming,password,"imap",cancelled)
     {
+        maxMessage_=accountMessageLimit(account); maxResponse_=maxMessage_+1024*1024;
         for (const auto& response : command("CAPABILITY"))
             if (response.size()>2 && upper(response[1].text)=="CAPABILITY")
                 for (std::size_t i=2; i<response.size(); ++i) capabilities_.insert(upper(response[i].text));
@@ -326,7 +332,11 @@ public:
     std::string fetch(const MailboxSnapshot& snapshot, const RemoteMessage& message) override
     {
         ensure({snapshot.folder.id,snapshot.epoch,message.locator});
-        for (const auto& response : command("UID FETCH "+message.locator+" (UID BODY.PEEK[])")) {
+        tooLarge_=false;
+        auto responses=command("UID FETCH "+message.locator+" (UID BODY.PEEK[])",nullptr,nullptr,true);
+        if (tooLarge_) throw MessageTooLarge("Message "+message.locator+" in “"+snapshot.folder.name
+            +"” is larger than this account's "+std::to_string(maxMessage_/(1024*1024))+" MiB limit and was skipped.");
+        for (const auto& response : responses) {
             auto entry=parseEntry(response);
             if (entry.locator!=message.locator || response.size()<4) continue;
             const auto& fields=response[3].children;
@@ -517,7 +527,7 @@ public:
 private:
     std::optional<RemoteLocation> appendMessage(const RemoteFolder& folder,const std::string& raw,Timestamp timestamp,bool draft)
     {
-        require(!raw.empty() && raw.size()<=kMaxMessage,"The message copy is empty or exceeds 32 MiB.");
+        require(!raw.empty() && raw.size()<=maxMessage_,"The message copy is empty or exceeds this account's size limit.");
         std::time_t time=timestamp; std::tm date{}; require(gmtime_r(&time,&date)!=nullptr,"Invalid message date.");
         static const char* months[]={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
         char formatted[64]; std::snprintf(formatted,sizeof(formatted),"%02d-%s-%04d %02d:%02d:%02d +0000",date.tm_mday,months[date.tm_mon],date.tm_year+1900,date.tm_hour,date.tm_min,date.tm_sec);
@@ -595,7 +605,8 @@ private:
             if (parseEntry(response).locator==location.locator) return true;
         return false;
     }
-    Responses command(const std::string& text,const std::string* literal=nullptr,bool* started=nullptr)
+    Responses command(const std::string& text,const std::string* literal=nullptr,bool* started=nullptr,
+        bool skipTooLarge=false)
     {
         require(!hasControl(text),"Invalid IMAP command.");
         const std::string tag="M"+std::to_string(++sequence_);
@@ -606,14 +617,22 @@ private:
             for (;;) {
                 auto line=connection_.line();
                 total += line.size()+2;
-                if (total>kMaxResponse) protocol("The mail server returned too much data.");
+                if (total>maxResponse_) protocol("The mail server returned too much data.");
+                std::size_t start=line.rfind('{');
+                bool marker=!line.empty() && line.back()=='}' && start!=std::string::npos;
+                std::size_t size=0;
+                if (marker) size=static_cast<std::size_t>(number(line.substr(start+1,line.size()-start-2)));
+                if (marker && size>maxMessage_) {
+                    connection_.discard(size);
+                    if (!skipTooLarge) protocol("This message exceeds this account's size limit.");
+                    data.append(line,0,start); data+="{0}\r\n";
+                    tooLarge_=true;
+                    continue;
+                }
                 data+=line+"\r\n";
-                if (line.empty() || line.back()!='}') break;
-                auto start=line.rfind('{');
-                if (start==std::string::npos) break;
-                auto size=number(line.substr(start+1,line.size()-start-2));
-                if (size>kMaxMessage || size>kMaxResponse-total) protocol("This message exceeds the current 32 MiB limit.");
-                data+=connection_.exact(static_cast<std::size_t>(size)); total+=size;
+                if (!marker) break;
+                if (size>maxResponse_-total) protocol("The mail server returned too much data.");
+                data+=connection_.exact(size); total+=size;
             }
             auto response=ResponseParser(data).parse();
             if (!response.empty() && response[0].text=="+") {
@@ -634,6 +653,9 @@ private:
         }
     }
     Connection connection_;
+    std::size_t maxMessage_=32*1024*1024;
+    std::size_t maxResponse_=33*1024*1024;
+    bool tooLarge_=false;
     unsigned sequence_=0;
     std::set<std::string> capabilities_;
 };
@@ -641,7 +663,7 @@ private:
 class PopProvider : public MailProvider {
 public:
     PopProvider(const Account& account,const std::string& password,const std::atomic<bool>& cancelled)
-        : connection_(account.incoming,password,"pop3",cancelled) {}
+        : connection_(account.incoming,password,"pop3",cancelled), maxMessage_(accountMessageLimit(account)) {}
     std::vector<RemoteFolder> folders() override { return {{"INBOX","Inbox","inbox"}}; }
     MailboxSnapshot snapshot(const RemoteFolder& folder) override
     {
@@ -674,17 +696,21 @@ private:
         auto result=connection_.line();
         if (result.compare(0,3,"+OK")!=0) protocol("The POP3 server rejected the request.");
         if (!multiline) return result;
-        std::string data;
+        std::string data; bool tooLarge=false;
         for (;;) {
             auto line=connection_.line();
             if (line==".") break;
             if (!line.empty() && line.front()=='.') line.erase(0,1);
-            if (line.size()+2>kMaxMessage-data.size()) protocol("This message exceeds the current 32 MiB limit.");
+            if (tooLarge) continue;
+            if (line.size()+2>maxMessage_-data.size()) { tooLarge=true; data.clear(); continue; }
             data+=line+"\r\n";
         }
+        if (tooLarge) throw MessageTooLarge("This message is larger than the account size limit ("
+            +std::to_string(maxMessage_/(1024*1024))+" MiB) and was skipped.");
         return data;
     }
     Connection connection_;
+    std::size_t maxMessage_=32*1024*1024;
 };
 void validateServer(const Endpoint&);
 void validateEndpoint(const Endpoint& e)
@@ -741,6 +767,7 @@ void MailProvider::removeDraft(const RemoteLocation&,const std::string&)
 void validateAccount(const Account& account)
 {
     require(account.sentMode>=SentCopyMode::Automatic && account.sentMode<=SentCopyMode::Local,"Choose a valid Sent copy setting.");
+    require(account.maxMessageMiB>=1 && account.maxMessageMiB<=4096,"Choose a message size limit between 1 and 4096 MiB.");
     require(account.sentFolder.size()<=1024 && !hasControl(account.sentFolder),"Enter a valid Sent folder name.");
     require(!account.name.empty() && !hasControl(account.name),"Enter an account name.");
     if (account.provider==Provider::Local) return;
@@ -780,7 +807,7 @@ void sendSmtp(const Account& account,const std::string& password,const std::stri
     require(envelopeAddress(from),"Enter a valid sender address.");
     require(!recipients.empty(),"Add at least one recipient.");
     for (const auto& address : recipients) require(envelopeAddress(address),"A recipient address is invalid.");
-    require(raw.size()<=kMaxMessage && !raw.empty(),"The outgoing message is empty or exceeds 32 MiB.");
+    require(raw.size()<=accountMessageLimit(account) && !raw.empty(),"The outgoing message is empty or exceeds this account's size limit.");
     initializeCurl();
     std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> curl(curl_easy_init(),curl_easy_cleanup);
     if (!curl) throw std::bad_alloc();

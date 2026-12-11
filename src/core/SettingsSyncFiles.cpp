@@ -119,7 +119,7 @@ bool sameSettings(const Account& a,const Account& b)
         return x.host==y.host && x.port==y.port && x.security==y.security && x.username==y.username && x.certificate==y.certificate;
     };
     return a.name==b.name && a.email==b.email && a.provider==b.provider && a.unified==b.unified && a.sentMode==b.sentMode
-        && a.sentFolder==b.sentFolder && same(a.incoming,b.incoming) && same(a.outgoing,b.outgoing);
+        && a.sentFolder==b.sentFolder && a.maxMessageMiB==b.maxMessageMiB && same(a.incoming,b.incoming) && same(a.outgoing,b.outgoing);
 }
 bool sameGoogle(const SyncedAccount& a,const SyncedAccount& b)
 {
