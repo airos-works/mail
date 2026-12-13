@@ -5,6 +5,7 @@
 #include <ListItem.h>
 #include <Messenger.h>
 #include <string>
+#include <map>
 
 class BCardLayout;
 class BGroupLayout;
@@ -71,6 +72,15 @@ class MessageTable;
 // The touch layout's views and state (MailWindowMobile.cpp). The window owns
 // the views; this only points at them.
 struct MobileUI {
+    // A swipe hides the conversation locally during Undo. The timer never
+    // carries a folder name or message IDs supplied by an external sender.
+    struct Move {
+        int64 token;
+        std::string destination;
+        std::map<Id,std::string> folders;
+    };
+    std::map<Id,Move> pending;
+    int64 serial=0;
     BGroupView* root=nullptr;           // the left column, a divider and the message page
     BView* left=nullptr;                // the mailboxes page or the list page (a card view)
     BCardLayout* leftCards=nullptr;

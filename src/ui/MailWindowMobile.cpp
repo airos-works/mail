@@ -44,6 +44,8 @@ enum : uint32 {
     kMobileMessageBack='mmGK',  // from a conversation to its mailbox
     kMobileOpen='mmOP',         // "id": read a conversation
     kMobileDelete='mmDL',       // "id": delete a conversation
+    kMobileArchive='mmAR', kMobileFavourite='mmFV', kMobileTrash='mmTR',
+    kMobileUndo='mmUN', kMobileCommit='mmCM',
     kMobileEdit='mmED',
     kMobileSearch='mmSR',       // "text"
     kMobileReplySheet='mmRS',
@@ -218,24 +220,9 @@ class MessageRow;
 class MessageTable : public TableView {
 public:
     MessageTable() : TableView("mobile conversations") {}
-    int32 Swiped() const { return fSwiped; }
-    void ClearSwipe() { if (fSwiped>=0) { InvalidateItem(fSwiped); fSwiped=-1; } }
     // The tablet keeps the conversation being read marked in the list.
     void SetCurrent(Id id) { if (id==fCurrent) return; fCurrent=id; Invalidate(); }
     Id Current() const { return fCurrent; }
-    void MouseDown(BPoint where) override
-    {
-        if (fSwiped>=0) {
-            int32 index=fSwiped; ClearSwipe();
-            auto* row=RowAt(index);
-            if (row && row->DeleteMessage() && DeleteButtonRect(ItemFrame(index)).InsetByCopy(-4,-4).Contains(where)) {
-                BMessage message(*row->DeleteMessage()); message.AddInt32("index",index);
-                BMessenger(Window()).SendMessage(&message);
-            }
-            return;
-        }
-        TableView::MouseDown(where);
-    }
     void MessageReceived(BMessage* message) override
     {
         float x=0,y=0;
@@ -243,28 +230,9 @@ public:
             && message->FindFloat("be:wheel_pixel_delta_y",&y)==B_OK) {
             int32 phase=message->GetInt32("be:wheel_phase",Detail::kWheelPhaseNone);
             bool ended=phase==Detail::kWheelPhaseEnded || phase==Detail::kWheelPhaseNone;
-            if (x==0 && y==0) {
-                // A gesture's start or end carries no distance: no direction yet.
-                if (ended) Reset();
-                TableView::MessageReceived(message);
-                return;
-            }
-            if (!fVertical && (fHorizontal || std::fabs(x)>std::fabs(y))) {
-                // A sideways swipe is never a scroll.
-                fHorizontal=true; fSwipe+=x;
-                if (!fSwipeDone && std::fabs(fSwipe)>TargetSize()*1.2f && !IsEditing()) {
-                    BPoint where; uint32 buttons; GetMouse(&where,&buttons,false);
-                    int32 index=IndexOf(where);
-                    if (auto* row=RowAt(index); row && row->DeleteMessage()) {
-                        ClearSwipe(); fSwiped=index; InvalidateItem(index);
-                    }
-                    fSwipeDone=true;
-                }
-                if (ended) Reset();
-                return;
-            }
-            fVertical=true;
-            if (Bounds().top<=0 && y<0) {
+            if (phase==Detail::kWheelPhaseBegan) Reset();
+            // Leave horizontal gestures and their stable row identity to the kit.
+            if (std::fabs(y)>std::fabs(x) && Bounds().top<=0 && y<0) {
                 fPull-=y;
                 if (!fPulled && fPull>TargetSize()*2) { fPulled=true; Window()->PostMessage(kMobilePull); }
             } else if (y>0) fPull=0;
@@ -273,21 +241,33 @@ public:
         TableView::MessageReceived(message);
     }
 private:
-    void Reset() { fHorizontal=fVertical=false; fSwipe=0; fSwipeDone=false; fPull=0; fPulled=false; }
-    int32 fSwiped=-1;
+    void Reset() { fPull=0; fPulled=false; }
     Id fCurrent=0;
-    bool fHorizontal=false,fVertical=false,fSwipeDone=false,fPulled=false;
-    float fSwipe=0,fPull=0;
+    bool fPulled=false;
+    float fPull=0;
 };
 
 // A conversation in the touch list, after the iPhone's: an unread dot, the
 // sender and date, the subject and two lines of the message.
 class MessageRow : public TableRow {
 public:
-    explicit MessageRow(const Conversation& value) : TableRow("",nullptr,nullptr),conversation(value)
+    MessageRow(const Conversation& value,const std::string& folder) : TableRow("",nullptr,nullptr),conversation(value)
     {
         auto* open=new BMessage(kMobileOpen); open->AddInt64("id",conversation.id); SetMessage(open);
-        auto* remove=new BMessage(kMobileDelete); remove->AddInt64("id",conversation.id); SetDeleteMessage(remove);
+        auto action=[&](uint32 what) {
+            auto* message=new BMessage(what);
+            message->AddInt64("id",conversation.id);
+            return message;
+        };
+        // Drafts and permanent deletion retain their confirmation flow.
+        if (conversation.id<=0 || folder=="trash") {
+            SetDeleteMessage(action(kMobileDelete));
+            return;
+        }
+        SetDeleteMessage(action(kMobileTrash));
+        SetSwipeToDismiss(true);
+        if (folder!="archive") AddArchiveAction("Archive",action(kMobileArchive));
+        AddFavouriteAction(conversation.starred?"Unstar":"Star",action(kMobileFavourite));
     }
     void Update(BView* owner,const BFont* font) override
     {
@@ -308,9 +288,9 @@ public:
         bool selected=IsSelected();
         int32 index=table?table->IndexOf(this):-1;
         bool editing=table && table->IsEditing() && DeleteMessage();
-        bool confirming=table && ((editing && table->ConfirmingRow()==index) || table->Swiped()==index);
+        bool confirming=table && table->ConfirmingRow()==index;
         owner->PushState();
-        if (!selected && table && table->Current()==conversation.id) {
+        if (!selected && !confirming && table && table->Current()==conversation.id) {
             // The conversation on show beside the list.
             BRect fill=frame; fill.bottom-=1;
             owner->SetHighColor(MixColors(background,skin.fillBottom,0.16f)); owner->FillRect(fill);
@@ -320,15 +300,12 @@ public:
         float left=frame.left+size*1.9f,right=frame.right-size;
         if (editing) left=table->MinusRect(frame).right+size*0.8f;
         if (confirming) {
-            BRect button=table->DeleteButtonRect(frame);
-            if (!editing) {
-                // A swiped row draws its own Delete button, as editing would.
-                owner->SetDrawingMode(B_OP_ALPHA);
-                DrawPlate(owner,button,std::ceil(button.Height()/6),make_color(236,84,78),make_color(190,24,20));
-                BFont bold(be_bold_font); owner->SetFont(&bold);
-                DrawCentered(owner,"Delete",button,make_color(255,255,255),make_color(0,0,0,110));
-            }
-            right=button.left-size*0.5f;
+            // The kit draws all swipe buttons. Leave room for the innermost.
+            int32 count=CountSwipeActions();
+            BRect button=count?table->SwipeActionRect(frame,this,count-1):table->DeleteButtonRect(frame);
+            if (Detail::IsRightToLeft()) left=button.right+size*0.5f;
+            else right=button.left-size*0.5f;
+            if (right-left<size*4) { owner->PopState(); return; }
         }
         font_height height; be_plain_font->GetHeight(&height);
         float line=std::ceil(height.ascent+height.descent+height.leading);
@@ -725,8 +702,10 @@ void MailWindow::RefreshMobileList()
     float scroll=0; if (auto* bar=ui.list->ScrollBar(B_VERTICAL)) scroll=bar->Value();
     ui.list->ClearSwipe();
     ui.list->RemoveRows();
-    for (int32 i=0;i<fConversations->CountItems();++i)
-        ui.list->AddItem(new MessageRow(static_cast<ConversationItem*>(fConversations->ItemAt(i))->conversation));
+    for (int32 i=0;i<fConversations->CountItems();++i) {
+        const auto& conversation=static_cast<ConversationItem*>(fConversations->ItemAt(i))->conversation;
+        if (!ui.pending.count(conversation.id)) ui.list->AddItem(new MessageRow(conversation,fQuery.folder));
+    }
     ui.list->SetEmptyText(!fQuery.text.empty()?"No Matches":fStore->accounts().size()<2?"No Mail · Tap Accounts to add one":"No Mail");
     if (auto* bar=ui.list->ScrollBar(B_VERTICAL)) bar->SetValue(scroll);
     std::string title;
@@ -825,6 +804,27 @@ void MailWindow::OpenMobileSheet(uint32 what)
 bool MailWindow::MobileMessageReceived(BMessage* message)
 {
     if (message->what==B_MOBILE_VIEW_CHANGED) { SetMobileView(message->GetBool("mobile",false)); return true; }
+    if (message->what==kMobileUndo || message->what==kMobileCommit) {
+        if (!fMobileUI || message->IsSourceRemote()) return true;
+        Id id=message->GetInt64("id",0);
+        auto& pending=fMobileUI->pending;
+        auto it=pending.find(id);
+        if (it==pending.end() || it->second.token!=message->GetInt64("token",-1)) return true;
+        auto move=std::move(it->second);
+        pending.erase(it);
+        if (message->what==kMobileCommit) {
+            // Don't move new replies or messages moved elsewhere during Undo.
+            for (const auto& item:fStore->thread(id)) {
+                auto before=move.folders.find(item.id);
+                if (before!=move.folders.end() && before->second==item.folder)
+                    fStore->move(item.id,move.destination);
+            }
+            Refresh();
+            ShowConversation();
+        }
+        RefreshMobileList();
+        return true;
+    }
     if (!fMobile || !fMobileUI || !fMobileUI->built) return false;
     auto& ui=*fMobileUI;
     switch (message->what) {
@@ -852,6 +852,30 @@ bool MailWindow::MobileMessageReceived(BMessage* message)
             }
             SelectMobileConversation(id);
             ShowMobileLevel(2);
+            return true;
+        }
+        case kMobileTrash: case kMobileArchive: case kMobileFavourite: {
+            Id id=message->GetInt64("id",0);
+            if (id<=0 || message->IsSourceRemote() || ui.pending.count(id)) return true;
+            const auto thread=fStore->thread(id);
+            if (thread.empty()) return true;
+            if (message->what==kMobileFavourite) {
+                bool starred=std::any_of(thread.begin(),thread.end(),[](const auto& m) { return m.starred; });
+                for (const auto& item:thread) fStore->setStarred(item.id,!starred);
+                Refresh(); ShowConversation();
+                return true;
+            }
+            bool archive=message->what==kMobileArchive;
+            MobileUI::Move move{++ui.serial,archive?"archive":"trash",{}};
+            for (const auto& item:thread) move.folders[item.id]=item.folder;
+            BMessage commit(kMobileCommit);
+            commit.SetInt64("id",id);
+            commit.SetInt64("token",move.token);
+            if (BMessageRunner::StartSending(BMessenger(this),&commit,6200000,1)!=B_OK) return true;
+            ui.pending.emplace(id,std::move(move));
+            RefreshMobileList();
+            commit.what=kMobileUndo;
+            ShowToast(this,archive?"Conversation archived":"Moved to Trash",BMessenger(this),commit);
             return true;
         }
         case kMobileDelete: {

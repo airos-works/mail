@@ -52,7 +52,7 @@ contributors; distributed under the MIT license. `tag.hvif` and
 
 ## Mobile Kit
 
-`mobile-kit/MobileKit.h` is an unmodified copy of [Mobile Kit version 5](https://github.com/airos-works/haiku/blob/fbeb58ce1996e81b26c17bf1b8638e24e2cbdff5/headers/os/MobileKit.h)
+`mobile-kit/MobileKit.h` is an unmodified copy of [Mobile Kit version 6](https://github.com/airos-works/haiku/blob/24e3a6a8d246f3ff0fdba57b9bbdc9295ea3b2ce/headers/os/MobileKit.h)
 from the air/OS Haiku fork. Pinning the header keeps the native controls
 consistent across SDKs, including those that predate Mobile Kit.
 
