@@ -124,6 +124,11 @@ AccountWindow::AccountWindow(BWindow* owner,std::shared_ptr<Store> store,GoogleO
     for (const char* label : {"IMAP","POP3","Proton Mail Bridge (separate app)","Google (Gmail)","Proton Mail"}) providers->AddItem(new BMenuItem(label,new BMessage(kProvider)));
     providers->ItemAt(0)->SetMarked(true); fProvider=new BMenuField("provider","Account type:",providers);
     fUnified=new BCheckBox("Include in All inboxes",nullptr);
+    fMessageLimit=new BTextControl("message limit","Size limit (MiB):","",nullptr);
+    fMessageLimit->SetToolTip("The largest message Mail downloads or sends for this account.\n"
+        "A larger message is skipped and the rest of the mailbox still syncs. Enter 1 to 4096.");
+    fMessageLimit->TextView()->SetMaxBytes(4);
+    for (uint32 c=0;c<256;++c) if (c<'0' || c>'9') fMessageLimit->TextView()->DisallowChar(c);
     fSamePassword=new BCheckBox("Use incoming password for sending",nullptr); fSamePassword->SetValue(B_CONTROL_ON);
     auto* tabs=new BTabView("servers");
     tabs->AddTab(MakeServer("Incoming",fIncoming,false)); tabs->TabAt(0)->SetLabel("Incoming mail");
@@ -190,6 +195,7 @@ AccountWindow::AccountWindow(BWindow* owner,std::shared_ptr<Store> store,GoogleO
     BLayoutBuilder::Group<>(fForm)
         .AddGrid(B_USE_DEFAULT_SPACING,B_USE_SMALL_SPACING)
             .AddMenuField(fProvider,0,0).AddTextControl(fName,0,1).AddTextControl(fEmail,0,2).Add(fUnified,1,3)
+            .AddTextControl(fMessageLimit,0,4)
             .SetColumnWeight(1,1).End()
         .Add(fProviderCards);
     fBody=new BGroupView("account body",B_HORIZONTAL);
@@ -262,6 +268,14 @@ void AccountWindow::SetServer(ServerFields& fields,const Endpoint& endpoint)
     UpdateCertificateTip(fields);
 }
 int AccountWindow::ProviderType() const { return fProvider->Menu()->IndexOf(fProvider->Menu()->FindMarked()); }
+int AccountWindow::MessageLimitValue() const
+{
+    std::string value=fMessageLimit->Text();
+    if (value.empty()) return 32;
+    int mib=std::atoi(value.c_str());
+    if (mib<1 || mib>4096) throw std::invalid_argument("Choose a message size limit between 1 and 4096 MiB.");
+    return mib;
+}
 // Changing the account type or security fills in the usual port, but never
 // replaces a port the user typed.
 void AccountWindow::SetDefaultPort(ServerFields& f)
@@ -392,6 +406,7 @@ void AccountWindow::Load(const Account& value)
         default: break;
     }
     fProvider->Menu()->ItemAt(type)->SetMarked(true); fProviderType=type; fUnified->SetValue(fEditing.unified);
+    fMessageLimit->SetText(std::to_string(fEditing.maxMessageMiB).c_str());
     fProtonPassword->SetText(""); fProtonCode->SetText("");
     fSentMode->Menu()->ItemAt(static_cast<int>(fEditing.sentMode))->SetMarked(true); fSentFolder->SetText(fEditing.sentFolder.c_str());
     SetServer(fIncoming,fEditing.incoming); SetServer(fOutgoing,fEditing.outgoing);
@@ -406,7 +421,7 @@ void AccountWindow::UpdateProvider()
     fSentMode->SetEnabled(type==kImapType || type==kBridgeType); fSentFolder->SetEnabled(type==kImapType || type==kBridgeType);
     if (google && !fEditing.id) fEmail->SetText("");
     fProviderCards->CardLayout()->SetVisibleItem(google?1:0);
-    fName->SetEnabled(!fGoogleBusy); fUnified->SetEnabled(!fGoogleBusy); fAdd->SetEnabled(!fGoogleBusy); fRemove->SetEnabled(!fGoogleBusy);
+    fName->SetEnabled(!fGoogleBusy); fUnified->SetEnabled(!fGoogleBusy); fMessageLimit->SetEnabled(!fGoogleBusy); fAdd->SetEnabled(!fGoogleBusy); fRemove->SetEnabled(!fGoogleBusy);
     fEmail->SetEnabled(!google && !fGoogleBusy); fProvider->SetEnabled(!fEditing.id && !fGoogleBusy);
     fSave->SetEnabled(!fGoogleBusy && (!google || fEditing.id));
     fGoogleRevoke->SetEnabled(google && fEditing.id && !fGoogleBusy);
@@ -418,7 +433,7 @@ void AccountWindow::UpdateProvider()
 }
 void AccountWindow::SetGoogleBusy(bool busy)
 {
-    fGoogleBusy=busy; fName->SetEnabled(!busy); fUnified->SetEnabled(!busy); fAdd->SetEnabled(!busy); fRemove->SetEnabled(!busy);
+    fGoogleBusy=busy; fName->SetEnabled(!busy); fUnified->SetEnabled(!busy); fMessageLimit->SetEnabled(!busy); fAdd->SetEnabled(!busy); fRemove->SetEnabled(!busy);
     fProvider->SetEnabled(!busy && !fEditing.id); fSave->SetEnabled(!busy && fEditing.id);
     fGoogleRevoke->SetEnabled(!busy && fEditing.id); fGoogleSignIn->SetEnabled(true);
     fGoogleSignIn->SetLabel(busy?"Cancel":(fEditing.id?"Sign in again":"Sign in with Google"));
@@ -433,6 +448,7 @@ void AccountWindow::StartGoogle(bool revoke)
     if (!revoke) client=fGoogle.client.id.empty()?ReadGoogleClient():fGoogle.client;
     if (fGoogleWorker.joinable()) fGoogleWorker.join();
     fGoogleAccount=fEditing; fGoogleAccount.name=fName->Text(); fGoogleAccount.unified=fUnified->Value();
+    fGoogleAccount.maxMessageMiB=MessageLimitValue();
     fGoogleAccount.provider=Provider::Gmail; fGoogleAccount.incoming={}; fGoogleAccount.outgoing={};
     fCancelGoogle=false; fRevoking=revoke; fRevoked=false; fGoogleError.clear(); fAuthorized.reset(); fGoogleProfile.reset();
     SetGoogleBusy(true); fGoogleStatus->SetText(revoke?"Revoking Google access…":"Complete sign-in in your browser. You can cancel here.");
@@ -510,7 +526,7 @@ void AccountWindow::UpdateProton()
     bool busy=fProtonStep!=kProtonIdle,existing=fEditing.id!=0;
     bool asking=fProtonStep==kProtonCode || fProtonStep==kProtonMailbox;
     fProviderCards->CardLayout()->SetVisibleItem(2);
-    fName->SetEnabled(!busy); fUnified->SetEnabled(!busy); fAdd->SetEnabled(!busy); fRemove->SetEnabled(!busy);
+    fName->SetEnabled(!busy); fUnified->SetEnabled(!busy); fMessageLimit->SetEnabled(!busy); fAdd->SetEnabled(!busy); fRemove->SetEnabled(!busy);
     fEmail->SetEnabled(!existing && !busy); fProvider->SetEnabled(!existing && !busy); fSave->SetEnabled(existing && !busy);
     fProtonPassword->SetEnabled(!busy); fProtonCode->SetEnabled(asking);
     fProtonCode->SetLabel(fProtonStep==kProtonMailbox?"Mailbox password:":"Authenticator code:");
@@ -610,7 +626,7 @@ void AccountWindow::CommitProton()
     Account account;
     for (const auto& existing : fStore->accounts())
         if (existing.provider==Provider::Proton && existing.incoming.username==user->id) account=existing;
-    if (!account.id || account.id==fEditing.id) { account.name=fName->Text(); account.unified=fUnified->Value(); }
+    if (!account.id || account.id==fEditing.id) { account.name=fName->Text(); account.unified=fUnified->Value(); account.maxMessageMiB=MessageLimitValue(); }
     account=protonAccount(*user,account);
     account.id=fStore->saveAccount(account);
     for (const auto& saved : fStore->accounts()) if (saved.id==account.id) account=saved;
@@ -641,7 +657,7 @@ Endpoint AccountWindow::ReadEndpoint(const ServerFields& fields) const
 }
 void AccountWindow::Save()
 {
-    Account a=fEditing; a.name=fName->Text(); a.email=fEmail->Text(); a.unified=fUnified->Value();
+    Account a=fEditing; a.name=fName->Text(); a.email=fEmail->Text(); a.unified=fUnified->Value(); a.maxMessageMiB=MessageLimitValue();
     int type=fProvider->Menu()->IndexOf(fProvider->Menu()->FindMarked());
     if (type==kGoogleType || type==kProtonType) {
         // These accounts are made by signing in; afterwards only the name and

@@ -82,8 +82,8 @@ Store::Store(const std::string& path)
         exec(db_, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
         Id currentVersion=0;
         { Statement version(db_, "PRAGMA user_version"); version.step(); currentVersion=version.number(0); }
-        require(currentVersion <= 16, "This mail database needs a newer version of Mail.");
-        if (currentVersion == 16) return;
+        require(currentVersion <= 17, "This mail database needs a newer version of Mail.");
+        if (currentVersion == 17) return;
         Transaction transaction(db_);
         if (currentVersion == 0) {
         exec(db_, R"SQL(
@@ -311,6 +311,10 @@ CREATE TABLE IF NOT EXISTS deleted_messages (
  error TEXT NOT NULL DEFAULT '');
 PRAGMA user_version=16;
 )SQL");
+        if (currentVersion < 17) exec(db_, R"SQL(
+ALTER TABLE accounts ADD COLUMN max_message_mib INTEGER NOT NULL DEFAULT 32;
+PRAGMA user_version=17;
+)SQL");
         transaction.commit();
     } catch (...) { sqlite3_close(db_); db_ = nullptr; throw; }
 }
@@ -330,19 +334,19 @@ Id Store::saveAccount(const Account& a)
             "Add a separate account to change the incoming server, username, or Google identity after downloading mail.");
     }
     Statement s(db_, R"SQL(INSERT INTO accounts VALUES(NULLIF(?1,0),?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,
-COALESCE((SELECT credential_id FROM accounts WHERE id=?1),lower(hex(randomblob(16)))),?16,?17)
+COALESCE((SELECT credential_id FROM accounts WHERE id=?1),lower(hex(randomblob(16)))),?16,?17,?18)
 ON CONFLICT(id) DO UPDATE SET name=excluded.name,email=excluded.email,provider=excluded.provider,
 incoming_host=excluded.incoming_host,incoming_port=excluded.incoming_port,incoming_security=excluded.incoming_security,
 incoming_user=excluded.incoming_user,incoming_cert=excluded.incoming_cert,
 outgoing_host=excluded.outgoing_host,outgoing_port=excluded.outgoing_port,outgoing_security=excluded.outgoing_security,
-outgoing_user=excluded.outgoing_user,outgoing_cert=excluded.outgoing_cert,unified=excluded.unified,sent_mode=excluded.sent_mode,sent_folder=excluded.sent_folder)SQL");
+outgoing_user=excluded.outgoing_user,outgoing_cert=excluded.outgoing_cert,unified=excluded.unified,sent_mode=excluded.sent_mode,sent_folder=excluded.sent_folder,max_message_mib=excluded.max_message_mib)SQL");
     int n = 1;
     s.bind(n++, a.id); s.bind(n++, a.name); s.bind(n++, a.email); s.bind(n++, static_cast<Id>(a.provider));
     for (const Endpoint* e : {&a.incoming, &a.outgoing}) {
         s.bind(n++, e->host); s.bind(n++, e->port); s.bind(n++, static_cast<Id>(e->security));
         s.bind(n++, e->username); s.bind(n++, e->certificate);
     }
-    s.bind(n++, a.unified); s.bind(n++, static_cast<Id>(a.sentMode)); s.bind(n,a.sentFolder); s.step();
+    s.bind(n++, a.unified); s.bind(n++, static_cast<Id>(a.sentMode)); s.bind(n++, a.sentFolder); s.bind(n, a.maxMessageMiB); s.step();
     const auto id=a.id ? a.id : sqlite3_last_insert_rowid(db_); transaction.commit(); return id;
 }
 
@@ -358,7 +362,7 @@ std::vector<Account> Store::accounts()
             e->host = s.text(n++); e->port = static_cast<int>(s.number(n++)); e->security = static_cast<Security>(s.number(n++));
             e->username = s.text(n++); e->certificate = s.text(n++);
         }
-        a.unified = s.number(n++); a.credentialId=s.text(n++); a.sentMode=static_cast<SentCopyMode>(s.number(n++)); a.sentFolder=s.text(n); out.push_back(std::move(a));
+        a.unified = s.number(n++); a.credentialId=s.text(n++); a.sentMode=static_cast<SentCopyMode>(s.number(n++)); a.sentFolder=s.text(n++); a.maxMessageMiB=static_cast<int>(s.number(n)); out.push_back(std::move(a));
     }
     return out;
 }

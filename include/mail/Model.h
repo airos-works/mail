@@ -1,12 +1,18 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace mail {
 using Id = std::int64_t;
 using Timestamp = std::int64_t; // UTC seconds since the Unix epoch.
+class MessageTooLarge : public std::runtime_error {
+public:
+    explicit MessageTooLarge(const std::string& message) : std::runtime_error(message) {}
+};
 // Stored as numbers: only append. ProtonBridge reaches a separately installed
 // Bridge application; Proton is signed in inside Mail (see Proton.h).
 enum class Provider { Local, Imap, Pop3, Gmail, ProtonBridge, Proton };
@@ -32,8 +38,16 @@ struct Account {
     SentCopyMode sentMode = SentCopyMode::Automatic;
     std::string sentFolder; // Empty uses the server’s advertised Sent folder.
     std::string credentialId; // Random, persistent key-store identifier; not a secret.
+    int maxMessageMiB = 32;
     // Passwords and OAuth tokens belong in BKeyStore, never in this model/database.
 };
+inline std::size_t accountMessageLimit(const Account& account)
+{
+    int mib = account.maxMessageMiB;
+    if (mib < 1) mib = 1;
+    if (mib > 4096) mib = 4096;
+    return static_cast<std::size_t>(mib) * 1024u * 1024u;
+}
 
 struct Attachment {
     std::string name;

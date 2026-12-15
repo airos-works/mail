@@ -1003,10 +1003,14 @@ void MailWindow::Import(BMessage* message)
             try {
                 std::ifstream file(path,std::ios::binary|std::ios::ate);
                 auto size=file.tellg();
-                if (!file || size<0 || size>32*1024*1024) throw std::runtime_error("Could not read the file, or it exceeds 32 MiB.");
+                Account importAccount;
+                for (const auto& a : store->accounts()) if (a.id==account) { importAccount=a; break; }
+                const std::size_t limit=accountMessageLimit(importAccount);
+                if (!file || size<0 || static_cast<std::size_t>(size)>limit)
+                    throw std::runtime_error("Could not read the file, or it exceeds this account's message size limit.");
                 std::string raw(static_cast<std::size_t>(size),'\0'); file.seekg(0);
                 if (!file.read(raw.data(),size)) throw std::runtime_error("Could not read the complete message.");
-                auto m=parseMessage(raw); m.account=account; m.remoteKey="file:"+path;
+                auto m=parseMessage(raw,limit); m.account=account; m.remoteKey="file:"+path;
                 if (!m.received) m.received=now();
                 store->ingest(m); ++imported;
             } catch (const std::exception& error) { ++failed; if (firstError.empty()) firstError=path+"\n"+error.what(); }

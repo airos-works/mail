@@ -9,6 +9,7 @@ SyncReport syncAccount(Store& store,const Account& account,const std::string& pa
     const std::atomic<bool>& cancelled,const SyncProgressFunction& progress)
 {
     SyncReport report;
+    const std::size_t maxBytes=accountMessageLimit(account);
     auto checkCancelled=[&] {
         if (cancelled) throw NetworkError(NetworkFailure::Cancelled,"Checking mail was cancelled.");
     };
@@ -134,12 +135,21 @@ SyncReport syncAccount(Store& store,const Account& account,const std::string& pa
                 checkCancelled();
                 const auto& entry=*pending;
                 if (progress) progress({"Downloading "+label,step,folders.size(),done++,missing.size()});
-                auto message=parseMessage(provider->fetch(snapshot,entry));
-                message.account=account.id; message.remoteKey=entry.key; message.folder=folder.localName();
-                message.unread=entry.unread; message.starred=entry.starred;
-                if (!message.received) message.received=static_cast<Timestamp>(std::time(nullptr));
-                store.ingestRemote(message,{folder.id,snapshot.epoch,entry.locator});
-                ++report.downloaded;
+                try {
+                    auto message=parseMessage(provider->fetch(snapshot,entry),maxBytes);
+                    message.account=account.id; message.remoteKey=entry.key; message.folder=folder.localName();
+                    message.unread=entry.unread; message.starred=entry.starred;
+                    if (!message.received) message.received=static_cast<Timestamp>(std::time(nullptr));
+                    store.ingestRemote(message,{folder.id,snapshot.epoch,entry.locator});
+                    ++report.downloaded;
+                } catch (const MessageTooLarge& error) {
+                    report.errors.push_back(folder.name+": "+error.what());
+                } catch (const NetworkError& error) {
+                    if (error.reason==NetworkFailure::Cancelled || error.reason==NetworkFailure::Connection) throw;
+                    report.errors.push_back(folder.name+": "+error.what());
+                } catch (const std::exception& error) {
+                    report.errors.push_back(folder.name+": "+error.what());
+                }
             }
             // Only a complete snapshot can hide disappeared IMAP messages.
             // POP3 caches remain available even when another client deletes mail.

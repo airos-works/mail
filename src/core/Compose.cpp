@@ -256,7 +256,7 @@ static ComposedMessage compose(const Draft& d,const Account& a,Timestamp time,bo
     auto body=multipart("alternative",{textPart("text/plain",d.text),html}); std::vector<std::string> mixed{body};
     for (const auto& attachment:d.attachments) if (!attachment.inlineImage) mixed.push_back(attachmentPart(attachment));
     out.raw+=mixed.size()>1?multipart("mixed",mixed):body;
-    require(out.raw.size()<=32*1024*1024,"The encoded message exceeds 32 MiB.");
+    require(out.raw.size()<=accountMessageLimit(a),"The encoded message exceeds this account's size limit.");
     return out;
 }
 ComposedMessage composeMessage(const Draft& d,const Account& a,Timestamp time)
@@ -277,7 +277,7 @@ Draft replyDraft(const Message& m,const Account& a,bool all)
         }
     };
     // Reply-To is decoded with the same header parser as other display fields.
-    auto raw=parseMessage(m.raw.empty()?"From: "+m.sender+"\n\n":m.raw);
+    auto raw=parseMessage(m.raw.empty()?"From: "+m.sender+"\n\n":m.raw,accountMessageLimit(a));
     add(raw.replyTo.empty()?m.sender:raw.replyTo,d.to);
     if (all) { add(m.to,d.to); add(m.cc,d.cc); }
     if (d.to.empty()) add(m.to,d.to);

@@ -52,6 +52,11 @@ std::string quotedPrintable(std::string_view in, bool header = false)
 std::string utf8(std::string_view text, std::string charset)
 {
     if (charset.empty()) charset="UTF-8";
+    std::string key;
+    for (char c : charset) { unsigned char u=static_cast<unsigned char>(c); if (u==' ' || u=='_') continue; key+=static_cast<char>(std::tolower(u)); }
+    if (key=="utf8") charset="UTF-8";
+    else if (key=="usascii" || key=="ascii" || key=="ansix3.4-1968") charset="US-ASCII";
+    else if (key=="latin1" || key=="iso88591") charset="ISO-8859-1";
     iconv_t conv=iconv_open("UTF-8",charset.c_str());
     if (conv==reinterpret_cast<iconv_t>(-1)) throw std::runtime_error("This message uses an unsupported text encoding: " + charset);
     std::string result;
@@ -402,9 +407,10 @@ std::string plainFromHtml(std::string_view html)
     }
     return trim(out);
 }
-Message parseMessage(std::string_view raw)
+Message parseMessage(std::string_view raw, std::size_t maxBytes)
 {
-    if (raw.size()>kMaxMessage) throw std::runtime_error("This message exceeds the current 32 MiB import limit.");
+    if (raw.size()>maxBytes) throw MessageTooLarge("This message is larger than the account size limit ("
+        +std::to_string(maxBytes/(1024u*1024u))+" MiB) and was skipped.");
     auto part=splitPart(raw);
     if (part.headers.empty()) throw std::runtime_error("This file does not contain an email message.");
     Message m;
